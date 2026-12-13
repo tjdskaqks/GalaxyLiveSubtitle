@@ -2,8 +2,8 @@
 
 - **상태**: 채택됨 (Accepted)
 - **날짜**: 2026-12-13
-- **대상 플랫폼**: Samsung Galaxy Flagship (ARM64, Android 10 / API 29 이상, 컴파일 API 36 / 타깃 API 34~36)
-- **기술 스택**: .NET 10 / C# 14 (`net10.0`, `net10.0-android`), `org.k2fsa.sherpa.onnx` (2.0.4), `LLamaSharp` + `LLamaSharp.Backend.Cpu.Android` (0.30.0)
+- **대상 플랫폼**: Samsung Galaxy Flagship (ARM64, Android 10 / API 29 이상, 컴파일 API 37 / 타깃 API 34~37)
+- **기술 스택**: .NET 11 / C# 14 (`net11.0`, `net11.0-android`), `org.k2fsa.sherpa.onnx` (2.0.4), `LLamaSharp` + `LLamaSharp.Backend.Cpu.Android` (0.30.0)
 
 ---
 
@@ -20,10 +20,10 @@ Windows 비관리자(`IsAdmin: False`) 환경에서는 `C:\Program Files\dotnet`
 | 구성 요소 | 설치 경로 | 버전 / 패키지 |
 |---|---|---|
 | Java JDK | `%LOCALAPPDATA%\Programs\jdk-21` | Microsoft OpenJDK 21 (`21.0.13.1 LTS`) |
-| Android SDK | `%LOCALAPPDATA%\Android\Sdk` | `cmdline-tools;latest`, `platform-tools` (37.0.3), `platforms;android-34`, `platforms;android-35`, `platforms;android-36`, `build-tools;35.0.0` |
-| .NET SDK | `%LOCALAPPDATA%\Microsoft\dotnet` | .NET `10.0.405` + `android` 워크로드 (`36.1.135/10.0.100`) |
+| Android SDK | `%LOCALAPPDATA%\Android\Sdk` | `cmdline-tools;latest`, `platform-tools` (37.0.3), `platforms;android-34`, `platforms;android-35`, `platforms;android-36`, `platforms;android-37.0`, `build-tools;35.0.0` (및 필요 시 `37.0.0`) |
+| .NET SDK | `%LOCALAPPDATA%\Microsoft\dotnet` | .NET `11.0.101` + `android` 워크로드 (`37.2.65/11.0.100`) |
 
-> 참고: .NET 10 Android 워크로드(`Microsoft.Android.Sdk.Windows 36.1.135`)의 기본 `net10.0-android` 타깃은 컴파일 시 API 36(`platforms;android-36/android.jar`)을 요구하므로 `android-34`, `android-35`와 함께 `platforms;android-36`도 설치한다.
+> 참고: .NET 11 Android 워크로드(`Microsoft.Android.Sdk.Windows 37.2.65`)의 기본 `net11.0-android` 타깃은 컴파일 시 API 37(`platforms;android-37.0`)을 요구하므로 `android-34`, `android-35`, `android-36`과 함께 `platforms;android-37.0`을 설치한다.
 
 ### 세션 독립성 및 MSBuild Fallback 전략
 - Windows에서 사용자 환경변수(`JAVA_HOME`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `Path`)를 설정해도 이미 실행 중인 셸이나 IDE 프로세스에는 즉시 반영되지 않는다.
