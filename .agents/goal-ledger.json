@@ -18,10 +18,10 @@
     {
       "id": "S2",
       "title": "S2: ModelManagerService TDD (models_manifest.json 스키마/파서, SHA-256 스트리밍 원자적 다운로더, 디스크 용량/구버전 정리, Knox SAF 로컬 임포터, 스레드 세이프 엔진 Hot-Swap)",
-      "passes": false,
-      "commitSha": null,
-      "notes": null,
-      "passedAt": null
+      "passes": true,
+      "commitSha": "040f288",
+      "notes": "ModelManagerService, ManifestParser, SHA-256 atomic downloader, Knox SAF importer, EngineHotSwapCoordinator implemented with TDD (38/38 tests pass, full APK build 0 errors, Rider MCP Core 0 errors).",
+      "passedAt": "2026-12-13T09:32:18.286Z"
     },
     {
       "id": "S3",
