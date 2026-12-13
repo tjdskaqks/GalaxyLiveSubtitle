@@ -34,10 +34,10 @@
     {
       "id": "S4",
       "title": "S4: SubtitleOrchestrator & 네이티브 추론 엔진 어댑터 TDD (Silero VAD 0.35s/4.5s 동적 청킹, SenseVoice 언어 태그 라우팅, LLamaSharp Vulkan/CPU 1~2문장 슬라이딩 윈도우 번역, 선표시/3.5s Fade-out, Seek 즉시 Flush)",
-      "passes": false,
-      "commitSha": null,
-      "notes": null,
-      "passedAt": null
+      "passes": true,
+      "commitSha": "2639bfc",
+      "notes": "SubtitleOrchestrator (Silero VAD 0.35s/4.5s, SenseVoice tag routing, LLamaSharp StatelessExecutor + 2-sentence sliding window, 0ms preview -> translated, 3.5s TimeProvider fade-out, Seek flush) and SherpaOnnx/LLamaSharp native adapters implemented with TDD (115/115 tests pass, APK build 0 errors, Rider MCP 0 errors).",
+      "passedAt": "2026-12-13T09:48:09.366Z"
     },
     {
       "id": "S5",
