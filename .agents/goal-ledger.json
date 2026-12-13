@@ -26,10 +26,10 @@
     {
       "id": "S3",
       "title": "S3: AudioResampler & AudioCapture 파이프라인 TDD (48kHz Stereo -> 16kHz Mono Float32 안티앨리어싱 다운샘플링, Seek 불연속 감지기, System.Threading.Channels 백프레셔 프로듀서)",
-      "passes": false,
-      "commitSha": null,
-      "notes": null,
-      "passedAt": null
+      "passes": true,
+      "commitSha": "76d255f",
+      "notes": "AudioResampler (48kHz->16kHz 3-tap FIR + linear), SeekDiscontinuityDetector, and ArrayPool-safe bounded Channel producer implemented with TDD (63/63 tests pass, full APK build 0 errors, Rider MCP 0 errors).",
+      "passedAt": "2026-12-13T09:39:14.096Z"
     },
     {
       "id": "S4",
