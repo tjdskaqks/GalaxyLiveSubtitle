@@ -1,19 +1,12 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using GalaxyLiveSubtitle.Core.Models;
+using GalaxyLiveSubtitle.Core.Serialization;
 
 namespace GalaxyLiveSubtitle.Core.Services;
 
 public sealed class InstalledModelRegistry
 {
     public const string RegistryFileName = "installed_models.json";
-
-    private static readonly JsonSerializerOptions SerializerOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
-    };
 
     private readonly string _modelsRootDirectory;
     private readonly SemaphoreSlim _ioLock = new(1, 1);
@@ -46,14 +39,12 @@ public sealed class InstalledModelRegistry
 
         if (!string.IsNullOrWhiteSpace(version))
         {
-            return records.FirstOrDefault(r =>
-                string.Equals(r.ModelId, modelId, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(r.Version, version, StringComparison.OrdinalIgnoreCase));
+            return records.FirstOrDefault(r => MatchesModelAndVersion(r, modelId, version));
         }
 
         return records
             .Where(r => string.Equals(r.ModelId, modelId, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(r => r.InstalledAtUtc)
+            .OrderByDescending(static r => r.InstalledAtUtc)
             .FirstOrDefault();
     }
 
@@ -65,12 +56,14 @@ public sealed class InstalledModelRegistry
         try
         {
             var records = await ReadUnsafeAsync(ct).ConfigureAwait(false);
-            records.RemoveAll(r =>
-                string.Equals(r.ModelId, record.ModelId, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(r.Version, record.Version, StringComparison.OrdinalIgnoreCase));
+            records.RemoveAll(r => MatchesModelAndVersion(r, record.ModelId, record.Version));
             records.Add(record);
 
-            await WriteAtomicUnsafeAsync(records, ct).ConfigureAwait(false);
+            await AtomicFileStore.WriteJsonAtomicAsync(
+                RegistryFilePath,
+                records,
+                CoreJsonContext.Default.ListInstalledModelRecord,
+                ct).ConfigureAwait(false);
         }
         finally
         {
@@ -87,16 +80,16 @@ public sealed class InstalledModelRegistry
         try
         {
             var records = await ReadUnsafeAsync(ct).ConfigureAwait(false);
-            var removed = records.RemoveAll(r =>
-                string.Equals(r.ModelId, modelId, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(r.Version, version, StringComparison.OrdinalIgnoreCase));
-
-            if (removed == 0)
+            if (records.RemoveAll(r => MatchesModelAndVersion(r, modelId, version)) == 0)
             {
                 return false;
             }
 
-            await WriteAtomicUnsafeAsync(records, ct).ConfigureAwait(false);
+            await AtomicFileStore.WriteJsonAtomicAsync(
+                RegistryFilePath,
+                records,
+                CoreJsonContext.Default.ListInstalledModelRecord,
+                ct).ConfigureAwait(false);
             return true;
         }
         finally
@@ -122,7 +115,11 @@ public sealed class InstalledModelRegistry
             }
 
             records.RemoveAll(r => toRemove.Contains(r));
-            await WriteAtomicUnsafeAsync(records, ct).ConfigureAwait(false);
+            await AtomicFileStore.WriteJsonAtomicAsync(
+                RegistryFilePath,
+                records,
+                CoreJsonContext.Default.ListInstalledModelRecord,
+                ct).ConfigureAwait(false);
             return toRemove;
         }
         finally
@@ -144,32 +141,10 @@ public sealed class InstalledModelRegistry
             return [];
         }
 
-        return JsonSerializer.Deserialize<List<InstalledModelRecord>>(json, SerializerOptions) ?? [];
+        return JsonSerializer.Deserialize(json, CoreJsonContext.Default.ListInstalledModelRecord) ?? [];
     }
 
-    private async Task WriteAtomicUnsafeAsync(List<InstalledModelRecord> records, CancellationToken ct)
-    {
-        Directory.CreateDirectory(_modelsRootDirectory);
-        var tmpPath = Path.Combine(_modelsRootDirectory, $"{RegistryFileName}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            var json = JsonSerializer.Serialize(records, SerializerOptions);
-            await File.WriteAllTextAsync(tmpPath, json, ct).ConfigureAwait(false);
-            File.Move(tmpPath, RegistryFilePath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tmpPath))
-            {
-                try
-                {
-                    File.Delete(tmpPath);
-                }
-                catch (IOException)
-                {
-                    // Best-effort cleanup of temp file.
-                }
-            }
-        }
-    }
+    private static bool MatchesModelAndVersion(InstalledModelRecord r, string modelId, string version)
+        => string.Equals(r.ModelId, modelId, StringComparison.OrdinalIgnoreCase)
+           && string.Equals(r.Version, version, StringComparison.OrdinalIgnoreCase);
 }

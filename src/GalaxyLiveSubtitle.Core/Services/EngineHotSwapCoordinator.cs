@@ -41,85 +41,67 @@ public sealed class EngineHotSwapCoordinator : IDisposable
     public string? ActiveTranslationModelId => ActiveTranslationEngine?.ModelId;
 
     public bool IsModelActive(string modelId)
-    {
-        if (string.IsNullOrWhiteSpace(modelId))
-        {
-            return false;
-        }
-
-        return string.Equals(ActiveVadModelId, modelId, StringComparison.OrdinalIgnoreCase)
+        => !string.IsNullOrWhiteSpace(modelId)
+           && (string.Equals(ActiveVadModelId, modelId, StringComparison.OrdinalIgnoreCase)
                || string.Equals(ActiveSttModelId, modelId, StringComparison.OrdinalIgnoreCase)
-               || string.Equals(ActiveTranslationModelId, modelId, StringComparison.OrdinalIgnoreCase);
-    }
+               || string.Equals(ActiveTranslationModelId, modelId, StringComparison.OrdinalIgnoreCase));
 
-    public Task<IVadEngine> SwapVadEngineAsync(
-        InstalledModelRecord newModel,
-        ModelDescriptor descriptor,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(newModel);
-        ArgumentNullException.ThrowIfNull(descriptor);
-        if (newModel.Category != ModelCategory.Vad)
-        {
-            throw new ArgumentException($"Expected VAD model category, got '{newModel.Category}'.", nameof(newModel));
-        }
-
-        return SwapCoreAsync(
+    public Task<IVadEngine> SwapVadEngineAsync(InstalledModelRecord newModel, ModelDescriptor descriptor, CancellationToken ct = default)
+        => SwapSlotAsync(
             ModelCategory.Vad,
             newModel,
+            descriptor,
             detachOld: () => Interlocked.Exchange(ref _activeVadEngine, null),
-            createNewAsync: token => _engineFactory.CreateVadEngineAsync(newModel, descriptor, token),
+            createNewAsync: _engineFactory.CreateVadEngineAsync,
             attachNew: engine => Volatile.Write(ref _activeVadEngine, engine),
             ct);
-    }
 
-    public Task<ISttEngine> SwapSttEngineAsync(
-        InstalledModelRecord newModel,
-        ModelDescriptor descriptor,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(newModel);
-        ArgumentNullException.ThrowIfNull(descriptor);
-        if (newModel.Category is not (ModelCategory.Stt or ModelCategory.Omni))
-        {
-            throw new ArgumentException($"Expected STT or Omni model category, got '{newModel.Category}'.", nameof(newModel));
-        }
-
-        return SwapCoreAsync(
+    public Task<ISttEngine> SwapSttEngineAsync(InstalledModelRecord newModel, ModelDescriptor descriptor, CancellationToken ct = default)
+        => SwapSlotAsync(
             ModelCategory.Stt,
             newModel,
+            descriptor,
             detachOld: () => Interlocked.Exchange(ref _activeSttEngine, null),
-            createNewAsync: token => _engineFactory.CreateSttEngineAsync(newModel, descriptor, token),
+            createNewAsync: _engineFactory.CreateSttEngineAsync,
             attachNew: engine => Volatile.Write(ref _activeSttEngine, engine),
             ct);
-    }
 
-    public Task<ITranslationEngine> SwapTranslationEngineAsync(
+    public Task<ITranslationEngine> SwapTranslationEngineAsync(InstalledModelRecord newModel, ModelDescriptor descriptor, CancellationToken ct = default)
+        => SwapSlotAsync(
+            ModelCategory.Mt,
+            newModel,
+            descriptor,
+            detachOld: () => Interlocked.Exchange(ref _activeTranslationEngine, null),
+            createNewAsync: _engineFactory.CreateTranslationEngineAsync,
+            attachNew: engine => Volatile.Write(ref _activeTranslationEngine, engine),
+            ct);
+
+    private Task<TEngine> SwapSlotAsync<TEngine>(
+        ModelCategory targetSlot,
         InstalledModelRecord newModel,
         ModelDescriptor descriptor,
-        CancellationToken ct = default)
+        Func<IDisposable?> detachOld,
+        Func<InstalledModelRecord, ModelDescriptor, CancellationToken, Task<TEngine>> createNewAsync,
+        Action<TEngine> attachNew,
+        CancellationToken ct)
+        where TEngine : class, IDisposable
     {
         ArgumentNullException.ThrowIfNull(newModel);
         ArgumentNullException.ThrowIfNull(descriptor);
-        if (newModel.Category is not (ModelCategory.Mt or ModelCategory.Omni))
+        if (!newModel.Category.IsValidForRole(targetSlot))
         {
-            throw new ArgumentException($"Expected MT or Omni model category, got '{newModel.Category}'.", nameof(newModel));
+            throw new ArgumentException($"Model category '{newModel.Category}' is not valid for '{targetSlot}' slot.", nameof(newModel));
         }
 
-        return SwapCoreAsync(
-            ModelCategory.Mt,
-            newModel,
-            detachOld: () => Interlocked.Exchange(ref _activeTranslationEngine, null),
-            createNewAsync: token => _engineFactory.CreateTranslationEngineAsync(newModel, descriptor, token),
-            attachNew: engine => Volatile.Write(ref _activeTranslationEngine, engine),
-            ct);
+        return ExecuteSwapAsync(targetSlot, newModel, descriptor, detachOld, createNewAsync, attachNew, ct);
     }
 
-    private async Task<TEngine> SwapCoreAsync<TEngine>(
+    private async Task<TEngine> ExecuteSwapAsync<TEngine>(
         ModelCategory category,
         InstalledModelRecord newModel,
+        ModelDescriptor descriptor,
         Func<IDisposable?> detachOld,
-        Func<CancellationToken, Task<TEngine>> createNewAsync,
+        Func<InstalledModelRecord, ModelDescriptor, CancellationToken, Task<TEngine>> createNewAsync,
         Action<TEngine> attachNew,
         CancellationToken ct)
         where TEngine : class, IDisposable
@@ -136,11 +118,10 @@ public sealed class EngineHotSwapCoordinator : IDisposable
             try
             {
                 // Step 2: Explicitly dispose previous engine BEFORE loading new weights (prevents mobile OOM peak)
-                var oldEngine = detachOld();
-                oldEngine?.Dispose();
+                detachOld()?.Dispose();
 
                 // Step 3: Load new engine and publish reference
-                var nextEngine = await createNewAsync(ct).ConfigureAwait(false);
+                var nextEngine = await createNewAsync(newModel, descriptor, ct).ConfigureAwait(false);
                 attachNew(nextEngine);
                 return nextEngine;
             }

@@ -8,6 +8,23 @@ public enum ModelCategory
     Omni
 }
 
+public static class ModelCategoryExtensions
+{
+    public static bool SupportsVad(this ModelCategory category) => category == ModelCategory.Vad;
+
+    public static bool SupportsStt(this ModelCategory category) => category is ModelCategory.Stt or ModelCategory.Omni;
+
+    public static bool SupportsTranslation(this ModelCategory category) => category is ModelCategory.Mt or ModelCategory.Omni;
+
+    public static bool IsValidForRole(this ModelCategory category, ModelCategory targetSlot) => targetSlot switch
+    {
+        ModelCategory.Vad => category.SupportsVad(),
+        ModelCategory.Stt => category.SupportsStt(),
+        ModelCategory.Mt => category.SupportsTranslation(),
+        _ => category == targetSlot
+    };
+}
+
 public enum ModelEngineType
 {
     SherpaOnnx,

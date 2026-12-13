@@ -57,10 +57,7 @@ public sealed class ModelCatalogService
             }
         }
 
-        if (!targetUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ManifestValidationException($"Remote catalog URL must use https://. Got '{targetUri}'.");
-        }
+        ModelManifestParser.ValidateHttpsUrl(targetUri.AbsoluteUri, "remoteCatalogUrl");
 
         using var response = await _httpClient.GetAsync(targetUri, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
@@ -68,28 +65,7 @@ public sealed class ModelCatalogService
         var remoteJson = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         var parsedManifest = ModelManifestParser.Parse(remoteJson);
 
-        Directory.CreateDirectory(_cacheDirectory);
-        var tmpPath = Path.Combine(_cacheDirectory, $"{CachedManifestFileName}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            await File.WriteAllTextAsync(tmpPath, remoteJson, ct).ConfigureAwait(false);
-            File.Move(tmpPath, CacheFilePath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tmpPath))
-            {
-                try
-                {
-                    File.Delete(tmpPath);
-                }
-                catch (IOException)
-                {
-                    // Best-effort cleanup of temp file.
-                }
-            }
-        }
-
+        await AtomicFileStore.WriteTextAtomicAsync(CacheFilePath, remoteJson, ct).ConfigureAwait(false);
         return parsedManifest;
     }
 }

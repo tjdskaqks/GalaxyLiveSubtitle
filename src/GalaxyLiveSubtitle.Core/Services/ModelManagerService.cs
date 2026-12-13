@@ -66,23 +66,25 @@ public sealed class ModelManagerService : IDisposable
         ArgumentNullException.ThrowIfNull(installedModel);
         ArgumentNullException.ThrowIfNull(descriptor);
 
-        switch (installedModel.Category)
+        var category = installedModel.Category;
+        if (!category.SupportsVad() && !category.SupportsStt() && !category.SupportsTranslation())
         {
-            case ModelCategory.Vad:
-                await HotSwap.SwapVadEngineAsync(installedModel, descriptor, ct).ConfigureAwait(false);
-                break;
-            case ModelCategory.Stt:
-                await HotSwap.SwapSttEngineAsync(installedModel, descriptor, ct).ConfigureAwait(false);
-                break;
-            case ModelCategory.Mt:
-                await HotSwap.SwapTranslationEngineAsync(installedModel, descriptor, ct).ConfigureAwait(false);
-                break;
-            case ModelCategory.Omni:
-                await HotSwap.SwapSttEngineAsync(installedModel, descriptor, ct).ConfigureAwait(false);
-                await HotSwap.SwapTranslationEngineAsync(installedModel, descriptor, ct).ConfigureAwait(false);
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(nameof(installedModel), installedModel.Category, "Unsupported model category.");
+            throw new ArgumentOutOfRangeException(nameof(installedModel), category, "Unsupported model category.");
+        }
+
+        if (category.SupportsVad())
+        {
+            await HotSwap.SwapVadEngineAsync(installedModel, descriptor, ct).ConfigureAwait(false);
+        }
+
+        if (category.SupportsStt())
+        {
+            await HotSwap.SwapSttEngineAsync(installedModel, descriptor, ct).ConfigureAwait(false);
+        }
+
+        if (category.SupportsTranslation())
+        {
+            await HotSwap.SwapTranslationEngineAsync(installedModel, descriptor, ct).ConfigureAwait(false);
         }
     }
 

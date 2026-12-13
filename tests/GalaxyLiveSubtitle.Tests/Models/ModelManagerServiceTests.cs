@@ -1,32 +1,23 @@
 using System.Collections.Concurrent;
 using GalaxyLiveSubtitle.Core.Models;
 using GalaxyLiveSubtitle.Core.Services;
+using GalaxyLiveSubtitle.Tests.TestSupport;
 using Xunit;
 
 namespace GalaxyLiveSubtitle.Tests.Models;
 
 public sealed class ModelManagerServiceTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"gls-facade-test-{Guid.NewGuid():N}");
+    private readonly TempDirectoryFixture _tempDir = new("gls-facade-test");
+    private string _root => _tempDir.Path;
 
-    public ModelManagerServiceTests()
-    {
-        Directory.CreateDirectory(_root);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     [Fact]
     public async Task EndToEnd_DownloadActivateGuardDeletionAndCleanupObsolete()
     {
-        var v1Bytes = ModelDownloadManagerTests.CreateDeterministicPayload(4096, seed: 101);
-        var v2Bytes = ModelDownloadManagerTests.CreateDeterministicPayload(4096, seed: 102);
+        var v1Bytes = TestModelFixtures.CreateDeterministicPayload(4096, seed: 101);
+        var v2Bytes = TestModelFixtures.CreateDeterministicPayload(4096, seed: 102);
 
         var descV1 = new ModelDescriptor(
             Id: "hy-mt-local",
@@ -37,17 +28,17 @@ public sealed class ModelManagerServiceTests : IDisposable
             DownloadUrl: "https://cdn.example.com/hy-v1.gguf",
             FileName: "hy.gguf",
             FileSizeBytes: v1Bytes.Length,
-            Sha256: ModelDownloadManagerTests.ComputeSha256(v1Bytes),
+            Sha256: TestModelFixtures.ComputeSha256(v1Bytes),
             PromptTemplate: "Translate: {source_text}");
 
         var descV2 = descV1 with
         {
             Version = "2.0.0",
             DownloadUrl = "https://cdn.example.com/hy-v2.gguf",
-            Sha256 = ModelDownloadManagerTests.ComputeSha256(v2Bytes)
+            Sha256 = TestModelFixtures.ComputeSha256(v2Bytes)
         };
 
-        using var httpClient = new HttpClient(new ModelDownloadManagerTests.RouteHttpHandler(new Dictionary<string, byte[]>
+        using var httpClient = new HttpClient(StubHttpMessageHandler.FromRoutes(new Dictionary<string, byte[]>
         {
             [descV1.DownloadUrl] = v1Bytes,
             [descV2.DownloadUrl] = v2Bytes
@@ -56,8 +47,8 @@ public sealed class ModelManagerServiceTests : IDisposable
         var timeline = new ConcurrentQueue<string>();
         var gate = new EngineHotSwapCoordinatorTests.RecordingGate(timeline);
         var factory = new EngineHotSwapCoordinatorTests.RecordingEngineFactory(timeline);
-        var safSource = new SafModelImporterTests.DictionarySafStreamSource(new Dictionary<string, byte[]>());
-        var diskProbe = new ModelDownloadManagerTests.StubDiskSpaceProbe(50_000_000);
+        var safSource = new TestModelFixtures.DictionarySafStreamSource(new Dictionary<string, byte[]>());
+        var diskProbe = new TestModelFixtures.StubDiskSpaceProbe(50_000_000);
 
         using var manager = new ModelManagerService(
             modelsRootDirectory: _root,
@@ -91,7 +82,7 @@ public sealed class ModelManagerServiceTests : IDisposable
     [Fact]
     public async Task EndToEnd_ImportFromSafAndActivateSttModel()
     {
-        var sttBytes = ModelDownloadManagerTests.CreateDeterministicPayload(8192, seed: 202);
+        var sttBytes = TestModelFixtures.CreateDeterministicPayload(8192, seed: 202);
         var desc = new ModelDescriptor(
             Id: "knox-stt",
             DisplayName: "Knox STT",
@@ -101,13 +92,13 @@ public sealed class ModelManagerServiceTests : IDisposable
             DownloadUrl: "https://cdn.example.com/knox.onnx",
             FileName: "knox.onnx",
             FileSizeBytes: sttBytes.Length,
-            Sha256: ModelDownloadManagerTests.ComputeSha256(sttBytes));
+            Sha256: TestModelFixtures.ComputeSha256(sttBytes));
 
-        using var httpClient = new HttpClient(new ModelDownloadManagerTests.RouteHttpHandler(new Dictionary<string, byte[]>()));
+        using var httpClient = new HttpClient(StubHttpMessageHandler.FromRoutes(new Dictionary<string, byte[]>()));
         var timeline = new ConcurrentQueue<string>();
         var gate = new EngineHotSwapCoordinatorTests.RecordingGate(timeline);
         var factory = new EngineHotSwapCoordinatorTests.RecordingEngineFactory(timeline);
-        var safSource = new SafModelImporterTests.DictionarySafStreamSource(new Dictionary<string, byte[]>
+        var safSource = new TestModelFixtures.DictionarySafStreamSource(new Dictionary<string, byte[]>
         {
             ["content://knox/knox.onnx"] = sttBytes
         });
@@ -115,7 +106,7 @@ public sealed class ModelManagerServiceTests : IDisposable
         using var manager = new ModelManagerService(
             modelsRootDirectory: _root,
             httpClient: httpClient,
-            diskSpaceProbe: new ModelDownloadManagerTests.StubDiskSpaceProbe(50_000_000),
+            diskSpaceProbe: new TestModelFixtures.StubDiskSpaceProbe(50_000_000),
             safStreamSource: safSource,
             engineFactory: factory,
             pipelineGate: gate);

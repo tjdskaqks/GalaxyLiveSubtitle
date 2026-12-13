@@ -3,6 +3,7 @@ using System.Text;
 using GalaxyLiveSubtitle.Core;
 using GalaxyLiveSubtitle.Core.Models;
 using GalaxyLiveSubtitle.Core.Services;
+using GalaxyLiveSubtitle.Tests.TestSupport;
 using Xunit;
 
 namespace GalaxyLiveSubtitle.Tests.Models;
@@ -20,19 +21,28 @@ public sealed class ModelManifestParserTests
         var manifest = ModelManifestParser.Parse(json);
 
         Assert.Equal("1.0", manifest.SchemaVersion);
-        Assert.Equal(4, manifest.Models.Count);
+        Assert.Equal(6, manifest.Models.Count);
+
+        var vadInt8 = Assert.Single(manifest.Models, m => m.Id == "silero-vad-int8");
+        Assert.Equal(ModelCategory.Vad, vadInt8.Category);
+        Assert.Equal(212860L, vadInt8.FileSizeBytes);
 
         var vad = Assert.Single(manifest.Models, m => m.Id == "silero-vad-v5");
         Assert.Equal(ModelCategory.Vad, vad.Category);
         Assert.Equal(ModelEngineType.SherpaOnnx, vad.EngineType);
         Assert.Equal("Silero VAD v5", vad.DisplayName);
-        Assert.Equal(2327524L, vad.FileSizeBytes);
+        Assert.Equal(2313101L, vad.FileSizeBytes);
 
         var stt = Assert.Single(manifest.Models, m => m.Id == "sense-voice-small-int8-20240717");
         Assert.Equal(ModelCategory.Stt, stt.Category);
         var companion = Assert.Single(stt.CompanionFiles);
         Assert.Equal("tokens.txt", companion.FileName);
-        Assert.Equal(315214L, companion.FileSizeBytes);
+        Assert.Equal(315894L, companion.FileSizeBytes);
+
+        var mtFast = Assert.Single(manifest.Models, m => m.Id == "qwen2.5-0.5b-instruct-q4_0");
+        Assert.Equal(ModelCategory.Mt, mtFast.Category);
+        Assert.Equal(24, mtFast.RecommendedGpuLayerCount);
+        Assert.Equal(428730208L, mtFast.FileSizeBytes);
 
         var mt = Assert.Single(manifest.Models, m => m.Id == "hy-mt1.5-1.8b-q4_k_m");
         Assert.Equal(ModelCategory.Mt, mt.Category);
@@ -208,45 +218,33 @@ public sealed class ModelManifestParserTests
 
 public sealed class ModelCatalogServiceTests : IDisposable
 {
-    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), $"gls-catalog-test-{Guid.NewGuid():N}");
+    private readonly TempDirectoryFixture _tempDir = new("gls-catalog-test");
 
-    public ModelCatalogServiceTests()
-    {
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_tempDir))
-        {
-            Directory.Delete(_tempDir, recursive: true);
-        }
-    }
+    public void Dispose() => _tempDir.Dispose();
 
     [Fact]
     public async Task LoadCatalogAsync_NoLocalCache_FallsBackToEmbeddedManifest()
     {
-        using var httpClient = new HttpClient(new StubHttpHandler(_ => throw new InvalidOperationException("No network expected")));
-        var service = new ModelCatalogService(_tempDir, httpClient);
+        using var httpClient = new HttpClient(StubHttpMessageHandler.FromResponder(_ => throw new InvalidOperationException("No network expected")));
+        var service = new ModelCatalogService(_tempDir.Path, httpClient);
 
         var manifest = await service.LoadCatalogAsync();
 
-        Assert.Equal(4, manifest.Models.Count);
+        Assert.Equal(6, manifest.Models.Count);
         Assert.Contains(manifest.Models, m => m.Id == "silero-vad-v5");
     }
 
     [Fact]
     public async Task LoadCatalogAsync_CorruptedLocalCache_FallsBackToEmbeddedManifest()
     {
-        var cachePath = Path.Combine(_tempDir, ModelCatalogService.CachedManifestFileName);
-        await File.WriteAllTextAsync(cachePath, "{ broken json !!!");
+        await File.WriteAllTextAsync(_tempDir.Combine(ModelCatalogService.CachedManifestFileName), "{ broken json !!!");
 
-        using var httpClient = new HttpClient(new StubHttpHandler(_ => throw new InvalidOperationException("No network expected")));
-        var service = new ModelCatalogService(_tempDir, httpClient);
+        using var httpClient = new HttpClient(StubHttpMessageHandler.FromResponder(_ => throw new InvalidOperationException("No network expected")));
+        var service = new ModelCatalogService(_tempDir.Path, httpClient);
 
         var manifest = await service.LoadCatalogAsync();
 
-        Assert.Equal(4, manifest.Models.Count);
+        Assert.Equal(6, manifest.Models.Count);
         Assert.Contains(manifest.Models, m => m.Id == "hy-mt1.5-1.8b-q4_k_m");
     }
 
@@ -274,13 +272,13 @@ public sealed class ModelCatalogServiceTests : IDisposable
         }
         """;
 
-        using var httpClient = new HttpClient(new StubHttpHandler(_ =>
+        using var httpClient = new HttpClient(StubHttpMessageHandler.FromResponder(_ =>
             new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(remoteJson, Encoding.UTF8, "application/json")
             }));
 
-        var service = new ModelCatalogService(_tempDir, httpClient);
+        var service = new ModelCatalogService(_tempDir.Path, httpClient);
         var refreshed = await service.RefreshFromRemoteAsync(new Uri("https://cdn.example.com/models_manifest.json"));
 
         Assert.Single(refreshed.Models);
@@ -289,7 +287,7 @@ public sealed class ModelCatalogServiceTests : IDisposable
         var loaded = await service.LoadCatalogAsync();
         Assert.Single(loaded.Models);
         Assert.Equal("remote-vad-v6", loaded.Models[0].Id);
-        Assert.Empty(Directory.GetFiles(_tempDir, "*.tmp"));
+        Assert.Empty(Directory.GetFiles(_tempDir.Path, "*.tmp"));
     }
 
     [Fact]
@@ -314,16 +312,15 @@ public sealed class ModelCatalogServiceTests : IDisposable
           ]
         }
         """;
-        var cachePath = Path.Combine(_tempDir, ModelCatalogService.CachedManifestFileName);
-        await File.WriteAllTextAsync(cachePath, initialCache);
+        await File.WriteAllTextAsync(_tempDir.Combine(ModelCatalogService.CachedManifestFileName), initialCache);
 
-        using var httpClient = new HttpClient(new StubHttpHandler(_ =>
+        using var httpClient = new HttpClient(StubHttpMessageHandler.FromResponder(_ =>
             new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("""{"schemaVersion":"1.0","models":[]}""", Encoding.UTF8, "application/json")
             }));
 
-        var service = new ModelCatalogService(_tempDir, httpClient);
+        var service = new ModelCatalogService(_tempDir.Path, httpClient);
 
         await Assert.ThrowsAsync<ManifestValidationException>(() =>
             service.RefreshFromRemoteAsync(new Uri("https://cdn.example.com/broken.json")));
@@ -355,21 +352,15 @@ public sealed class ModelCatalogServiceTests : IDisposable
           ]
         }
         """;
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, ModelCatalogService.CachedManifestFileName), initialCache);
+        await File.WriteAllTextAsync(_tempDir.Combine(ModelCatalogService.CachedManifestFileName), initialCache);
 
-        using var httpClient = new HttpClient(new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
-        var service = new ModelCatalogService(_tempDir, httpClient);
+        using var httpClient = new HttpClient(StubHttpMessageHandler.FromResponder(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+        var service = new ModelCatalogService(_tempDir.Path, httpClient);
 
         await Assert.ThrowsAsync<HttpRequestException>(() =>
             service.RefreshFromRemoteAsync(new Uri("https://cdn.example.com/manifest.json")));
 
         var loaded = await service.LoadCatalogAsync();
         Assert.Equal("cached-stt", Assert.Single(loaded.Models).Id);
-    }
-
-    private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(responder(request));
     }
 }

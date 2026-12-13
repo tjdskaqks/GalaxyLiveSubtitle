@@ -420,21 +420,9 @@ public sealed class AudioResampler
     }
 
     private static float[] TrimExact(float[] buffer, int written)
-    {
-        if (written == 0)
-        {
-            return [];
-        }
-
-        if (written == buffer.Length)
-        {
-            return buffer;
-        }
-
-        var trimmed = new float[written];
-        buffer.AsSpan(0, written).CopyTo(trimmed);
-        return trimmed;
-    }
+        => written == 0 ? []
+            : written == buffer.Length ? buffer
+            : buffer.AsSpan(0, written).ToArray();
 
     private static void ValidateRatesAndChannels(int sourceSampleRateHz, int sourceChannels)
     {

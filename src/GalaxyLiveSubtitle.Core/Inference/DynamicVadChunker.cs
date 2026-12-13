@@ -1,3 +1,5 @@
+using System.Buffers;
+using CommunityToolkit.HighPerformance.Buffers;
 using GalaxyLiveSubtitle.Core.Abstractions;
 
 namespace GalaxyLiveSubtitle.Core.Inference;
@@ -29,17 +31,14 @@ public sealed record VadChunkingOptions(
     }
 }
 
-public sealed class DynamicVadChunker
+public sealed class DynamicVadChunker : IDisposable
 {
-    private readonly VadChunkingOptions _options;
     private readonly int _silenceFlushSamples;
     private readonly int _maxUtteranceSamples;
     private readonly int _minUtteranceSamples;
 
-    private float[] _speechBuffer;
-    private int _speechLength;
-
-    private float[] _pendingSilenceBuffer;
+    private readonly ArrayPoolBufferWriter<float> _speechWriter;
+    private readonly float[] _pendingSilenceBuffer;
     private int _pendingSilenceLength;
 
     private int _trailingSilenceSamples;
@@ -47,18 +46,18 @@ public sealed class DynamicVadChunker
 
     public DynamicVadChunker(VadChunkingOptions? options = null)
     {
-        _options = options ?? new VadChunkingOptions();
-        _options.Validate();
+        var opts = options ?? new VadChunkingOptions();
+        opts.Validate();
 
-        _silenceFlushSamples = _options.SilenceFlushSamples;
-        _maxUtteranceSamples = _options.MaxUtteranceSamples;
-        _minUtteranceSamples = _options.MinUtteranceSamples;
+        _silenceFlushSamples = opts.SilenceFlushSamples;
+        _maxUtteranceSamples = opts.MaxUtteranceSamples;
+        _minUtteranceSamples = opts.MinUtteranceSamples;
 
-        _speechBuffer = new float[Math.Min(_maxUtteranceSamples, _options.SampleRateHz)];
+        _speechWriter = new ArrayPoolBufferWriter<float>(Math.Min(_maxUtteranceSamples, opts.SampleRateHz));
         _pendingSilenceBuffer = new float[Math.Max(1, _silenceFlushSamples)];
     }
 
-    public int BufferedSampleCount => _speechLength;
+    public int BufferedSampleCount => _speechWriter.WrittenCount;
     public bool IsInSpeech => _inSpeech;
 
     public IReadOnlyList<float[]> ProcessFrame(ReadOnlySpan<float> samples16kMono, IVadEngine vadEngine)
@@ -97,11 +96,9 @@ public sealed class DynamicVadChunker
 
         if (_trailingSilenceSamples >= _silenceFlushSamples)
         {
-            if (_speechLength >= _minUtteranceSamples)
+            if (_speechWriter.WrittenCount >= _minUtteranceSamples)
             {
-                var chunk = new float[_speechLength];
-                _speechBuffer.AsSpan(0, _speechLength).CopyTo(chunk);
-                emitted = [chunk];
+                emitted = [_speechWriter.WrittenSpan.ToArray()];
             }
 
             ClearInternalState();
@@ -126,27 +123,28 @@ public sealed class DynamicVadChunker
         vadEngine?.Reset();
     }
 
+    public void Dispose()
+    {
+        _speechWriter.Dispose();
+    }
+
     private void AppendAndForceSplitIfNeeded(ReadOnlySpan<float> source, ref List<float[]>? emitted)
     {
         var offset = 0;
         while (offset < source.Length)
         {
-            var spaceUntilMax = _maxUtteranceSamples - _speechLength;
+            var spaceUntilMax = _maxUtteranceSamples - _speechWriter.WrittenCount;
             var toCopy = Math.Min(spaceUntilMax, source.Length - offset);
 
-            EnsureSpeechCapacity(_speechLength + toCopy);
-            source.Slice(offset, toCopy).CopyTo(_speechBuffer.AsSpan(_speechLength, toCopy));
-            _speechLength += toCopy;
+            _speechWriter.Write(source.Slice(offset, toCopy));
             offset += toCopy;
 
-            if (_speechLength >= _maxUtteranceSamples)
+            if (_speechWriter.WrittenCount >= _maxUtteranceSamples)
             {
-                var chunk = new float[_maxUtteranceSamples];
-                _speechBuffer.AsSpan(0, _maxUtteranceSamples).CopyTo(chunk);
                 emitted ??= [];
-                emitted.Add(chunk);
+                emitted.Add(_speechWriter.WrittenSpan[.._maxUtteranceSamples].ToArray());
 
-                _speechLength = 0;
+                _speechWriter.Clear();
                 _trailingSilenceSamples = 0;
                 _pendingSilenceLength = 0;
                 _inSpeech = offset < source.Length;
@@ -154,20 +152,9 @@ public sealed class DynamicVadChunker
         }
     }
 
-    private void EnsureSpeechCapacity(int required)
-    {
-        if (required <= _speechBuffer.Length)
-        {
-            return;
-        }
-
-        var nextSize = Math.Min(_maxUtteranceSamples, Math.Max(required, _speechBuffer.Length * 2));
-        Array.Resize(ref _speechBuffer, nextSize);
-    }
-
     private void ClearInternalState()
     {
-        _speechLength = 0;
+        _speechWriter.Clear();
         _pendingSilenceLength = 0;
         _trailingSilenceSamples = 0;
         _inSpeech = false;

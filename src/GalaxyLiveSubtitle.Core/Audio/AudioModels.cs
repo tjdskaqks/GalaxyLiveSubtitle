@@ -136,14 +136,7 @@ public sealed class AudioFramePacket : IDisposable
     public float[] CopyToOwnedArray()
     {
         var span = Span;
-        if (span.IsEmpty)
-        {
-            return [];
-        }
-
-        var copy = new float[span.Length];
-        span.CopyTo(copy);
-        return copy;
+        return span.IsEmpty ? [] : span.ToArray();
     }
 
     public void Dispose()

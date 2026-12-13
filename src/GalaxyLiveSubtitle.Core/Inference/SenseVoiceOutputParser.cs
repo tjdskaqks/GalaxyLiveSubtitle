@@ -22,10 +22,10 @@ public static partial class SenseVoiceOutputParser
 {
     private const double UnknownLanguageHangulThreshold = 0.30;
 
-    [GeneratedRegex(@"<\|([^|<>]+)\|>", RegexOptions.Compiled)]
+    [GeneratedRegex(@"<\|([^|<>]+)\|>")]
     private static partial Regex ControlTagRegex();
 
-    [GeneratedRegex(@"\s+", RegexOptions.Compiled)]
+    [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();
 
     public static ParsedTranscription Parse(SttTranscriptionResult result)

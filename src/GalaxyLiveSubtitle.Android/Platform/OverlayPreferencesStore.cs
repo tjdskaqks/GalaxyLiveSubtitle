@@ -88,21 +88,19 @@ public sealed class OverlayPreferencesStore
                 return;
             }
 
-            switch (category)
+            if (category.SupportsVad())
             {
-                case ModelCategory.Vad:
-                    PutOrRemove(editor, KeyActiveVadModelId, modelId);
-                    break;
-                case ModelCategory.Stt:
-                    PutOrRemove(editor, KeyActiveSttModelId, modelId);
-                    break;
-                case ModelCategory.Mt:
-                    PutOrRemove(editor, KeyActiveMtModelId, modelId);
-                    break;
-                case ModelCategory.Omni:
-                    PutOrRemove(editor, KeyActiveSttModelId, modelId);
-                    PutOrRemove(editor, KeyActiveMtModelId, modelId);
-                    break;
+                PutOrRemove(editor, KeyActiveVadModelId, modelId);
+            }
+
+            if (category.SupportsStt())
+            {
+                PutOrRemove(editor, KeyActiveSttModelId, modelId);
+            }
+
+            if (category.SupportsTranslation())
+            {
+                PutOrRemove(editor, KeyActiveMtModelId, modelId);
             }
 
             editor.Apply();

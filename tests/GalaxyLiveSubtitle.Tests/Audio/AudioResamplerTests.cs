@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using GalaxyLiveSubtitle.Core.Audio;
+using GalaxyLiveSubtitle.Tests.TestSupport;
 using Xunit;
 
 namespace GalaxyLiveSubtitle.Tests.Audio;
@@ -16,13 +17,7 @@ public sealed class AudioResamplerTests
         const double frequencyHz = 1_000.0;
         const int sourceFrames = 4_800; // 100 ms
 
-        var stereo = new float[sourceFrames * channels];
-        for (var i = 0; i < sourceFrames; i++)
-        {
-            var sample = MathF.Sin((float)(2.0 * Math.PI * frequencyHz * i / sourceRate));
-            stereo[i * 2] = sample;
-            stereo[i * 2 + 1] = sample;
-        }
+        var stereo = TestAudioSignals.CreateStereoFloatSine(sourceFrames, sourceRate, frequencyHz);
 
         var output = resampler.ResampleFloat32To16kMono(stereo, sourceRate, channels);
 
@@ -51,14 +46,7 @@ public sealed class AudioResamplerTests
         var resampler = new AudioResampler();
         const int sourceRate = 48_000;
         const int sourceFrames = 960; // 20 ms
-        var stereo = new float[sourceFrames * 2];
-
-        for (var i = 0; i < sourceFrames; i++)
-        {
-            var s = MathF.Sin((float)(2.0 * Math.PI * 1_000.0 * i / sourceRate));
-            stereo[i * 2] = s;
-            stereo[i * 2 + 1] = -s;
-        }
+        var stereo = TestAudioSignals.CreateStereoFloatSine(sourceFrames, sourceRate, frequencyHz: 1_000.0, invertRight: true);
 
         var output = resampler.ResampleFloat32To16kMono(stereo, sourceRate, 2);
 
@@ -163,13 +151,7 @@ public sealed class AudioResamplerTests
         const double frequencyHz = 500.0;
         const int sourceFrames = 4_410; // 100 ms
 
-        var stereo = new float[sourceFrames * 2];
-        for (var i = 0; i < sourceFrames; i++)
-        {
-            var s = MathF.Sin((float)(2.0 * Math.PI * frequencyHz * i / sourceRate));
-            stereo[i * 2] = s;
-            stereo[i * 2 + 1] = s;
-        }
+        var stereo = TestAudioSignals.CreateStereoFloatSine(sourceFrames, sourceRate, frequencyHz);
 
         var output = resampler.ResampleFloat32To16kMono(stereo, sourceRate, 2);
 
@@ -194,13 +176,7 @@ public sealed class AudioResamplerTests
     {
         const int sourceRate = 48_000;
         const int totalFrames = 900; // 300 output frames
-        var fullInput = new float[totalFrames * 2];
-        for (var i = 0; i < totalFrames; i++)
-        {
-            var s = MathF.Sin((float)(2.0 * Math.PI * 750.0 * i / sourceRate));
-            fullInput[i * 2] = s;
-            fullInput[i * 2 + 1] = s;
-        }
+        var fullInput = TestAudioSignals.CreateStereoFloatSine(totalFrames, sourceRate, frequencyHz: 750.0);
 
         // Single-shot baseline
         var baselineResampler = new AudioResampler();
@@ -243,11 +219,7 @@ public sealed class AudioResamplerTests
     {
         const int sourceRate = 44_100;
         const int totalFrames = 4_410;
-        var fullInput = new float[totalFrames];
-        for (var i = 0; i < totalFrames; i++)
-        {
-            fullInput[i] = MathF.Sin((float)(2.0 * Math.PI * 600.0 * i / sourceRate));
-        }
+        var fullInput = TestAudioSignals.CreateMonoFloatSine(totalFrames, sourceRate, frequencyHz: 600.0);
 
         var baseline = new AudioResampler().ResampleFloat32To16kMono(fullInput, sourceRate, 1);
 

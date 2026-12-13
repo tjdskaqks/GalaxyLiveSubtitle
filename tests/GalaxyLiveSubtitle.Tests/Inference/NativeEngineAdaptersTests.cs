@@ -1,6 +1,7 @@
 using GalaxyLiveSubtitle.Core.Engines;
 using GalaxyLiveSubtitle.Core.Inference;
 using GalaxyLiveSubtitle.Core.Models;
+using GalaxyLiveSubtitle.Tests.TestSupport;
 using Xunit;
 
 namespace GalaxyLiveSubtitle.Tests.Inference;
@@ -128,68 +129,57 @@ public sealed class NativeEngineAdaptersTests
     [Fact]
     public async Task DefaultEngineFactory_ResolvesTokensPathAndValidatesEngineTypes()
     {
-        var tempDir = Path.Combine(Path.GetTempPath(), $"gls-s4-test-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
-        try
+        using var tempDir = new TempDirectoryFixture("gls-s4-test");
+        var modelFile = tempDir.Combine("model.int8.onnx");
+        var tokensFile = tempDir.Combine("tokens.txt");
+        await File.WriteAllTextAsync(modelFile, "stub");
+        await File.WriteAllTextAsync(tokensFile, "a 0\n");
+
+        var descriptor = new ModelDescriptor(
+            Id: "sense-voice",
+            DisplayName: "SenseVoice",
+            Category: ModelCategory.Stt,
+            EngineType: ModelEngineType.SherpaOnnx,
+            Version: "1.0",
+            DownloadUrl: "https://example.com/model.int8.onnx",
+            FileName: "model.int8.onnx",
+            FileSizeBytes: 4,
+            Sha256: new string('a', 64));
+
+        var recordWithCompanion = new InstalledModelRecord(
+            ModelId: "sense-voice",
+            Category: ModelCategory.Stt,
+            EngineType: ModelEngineType.SherpaOnnx,
+            Version: "1.0",
+            PrimaryFilePath: modelFile,
+            CompanionFilePaths: new Dictionary<string, string> { ["tokens.txt"] = tokensFile },
+            InstalledAtUtc: DateTimeOffset.UtcNow,
+            TotalSizeBytes: 8,
+            ImportedViaSaf: false);
+
+        Assert.Equal(tokensFile, DefaultEngineFactory.ResolveTokensPath(recordWithCompanion, descriptor));
+
+        // Sibling directory fallback when CompanionFilePaths is empty
+        var recordWithSiblingFallback = recordWithCompanion with
         {
-            var modelFile = Path.Combine(tempDir, "model.int8.onnx");
-            var tokensFile = Path.Combine(tempDir, "tokens.txt");
-            await File.WriteAllTextAsync(modelFile, "stub");
-            await File.WriteAllTextAsync(tokensFile, "a 0\n");
+            CompanionFilePaths = new Dictionary<string, string>()
+        };
+        Assert.Equal(tokensFile, DefaultEngineFactory.ResolveTokensPath(recordWithSiblingFallback, descriptor));
 
-            var descriptor = new ModelDescriptor(
-                Id: "sense-voice",
-                DisplayName: "SenseVoice",
-                Category: ModelCategory.Stt,
-                EngineType: ModelEngineType.SherpaOnnx,
-                Version: "1.0",
-                DownloadUrl: "https://example.com/model.int8.onnx",
-                FileName: "model.int8.onnx",
-                FileSizeBytes: 4,
-                Sha256: new string('a', 64));
+        // Missing tokens.txt throws FileNotFoundException
+        File.Delete(tokensFile);
+        Assert.Throws<FileNotFoundException>(() =>
+            DefaultEngineFactory.ResolveTokensPath(recordWithSiblingFallback, descriptor));
 
-            var recordWithCompanion = new InstalledModelRecord(
-                ModelId: "sense-voice",
-                Category: ModelCategory.Stt,
-                EngineType: ModelEngineType.SherpaOnnx,
-                Version: "1.0",
-                PrimaryFilePath: modelFile,
-                CompanionFilePaths: new Dictionary<string, string> { ["tokens.txt"] = tokensFile },
-                InstalledAtUtc: DateTimeOffset.UtcNow,
-                TotalSizeBytes: 8,
-                ImportedViaSaf: false);
-
-            Assert.Equal(tokensFile, DefaultEngineFactory.ResolveTokensPath(recordWithCompanion, descriptor));
-
-            // Sibling directory fallback when CompanionFilePaths is empty
-            var recordWithSiblingFallback = recordWithCompanion with
-            {
-                CompanionFilePaths = new Dictionary<string, string>()
-            };
-            Assert.Equal(tokensFile, DefaultEngineFactory.ResolveTokensPath(recordWithSiblingFallback, descriptor));
-
-            // Missing tokens.txt throws FileNotFoundException
-            File.Delete(tokensFile);
-            Assert.Throws<FileNotFoundException>(() =>
-                DefaultEngineFactory.ResolveTokensPath(recordWithSiblingFallback, descriptor));
-
-            // Wrong engine type for MT throws NotSupportedException
-            var factory = new DefaultEngineFactory();
-            var wrongMtRecord = recordWithCompanion with
-            {
-                Category = ModelCategory.Mt,
-                EngineType = ModelEngineType.SherpaOnnx
-            };
-            await Assert.ThrowsAsync<NotSupportedException>(() =>
-                factory.CreateTranslationEngineAsync(wrongMtRecord, descriptor with { Category = ModelCategory.Mt, EngineType = ModelEngineType.SherpaOnnx }));
-        }
-        finally
+        // Wrong engine type for MT throws NotSupportedException
+        var factory = new DefaultEngineFactory();
+        var wrongMtRecord = recordWithCompanion with
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
-        }
+            Category = ModelCategory.Mt,
+            EngineType = ModelEngineType.SherpaOnnx
+        };
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            factory.CreateTranslationEngineAsync(wrongMtRecord, descriptor with { Category = ModelCategory.Mt, EngineType = ModelEngineType.SherpaOnnx }));
     }
 
     [Fact]

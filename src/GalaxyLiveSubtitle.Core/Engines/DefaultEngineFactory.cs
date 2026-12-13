@@ -27,7 +27,7 @@ public sealed class DefaultEngineFactory : IEngineFactory
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(descriptor);
 
-        if (model.Category != ModelCategory.Vad)
+        if (!model.Category.IsValidForRole(ModelCategory.Vad))
         {
             throw new ArgumentException($"Expected VAD model category, got '{model.Category}'.", nameof(model));
         }
@@ -52,7 +52,7 @@ public sealed class DefaultEngineFactory : IEngineFactory
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(descriptor);
 
-        if (model.Category is not (ModelCategory.Stt or ModelCategory.Omni))
+        if (!model.Category.IsValidForRole(ModelCategory.Stt))
         {
             throw new ArgumentException($"Expected STT or Omni model category, got '{model.Category}'.", nameof(model));
         }
@@ -83,7 +83,7 @@ public sealed class DefaultEngineFactory : IEngineFactory
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(descriptor);
 
-        if (model.Category is not (ModelCategory.Mt or ModelCategory.Omni))
+        if (!model.Category.IsValidForRole(ModelCategory.Mt))
         {
             throw new ArgumentException($"Expected MT or Omni model category, got '{model.Category}'.", nameof(model));
         }

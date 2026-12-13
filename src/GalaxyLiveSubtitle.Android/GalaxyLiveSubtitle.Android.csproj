@@ -24,8 +24,4 @@
     <PackageReference Include="LLamaSharp" Version="0.30.0" />
     <PackageReference Include="LLamaSharp.Backend.Cpu.Android" Version="0.30.0" />
   </ItemGroup>
-
-  <ItemGroup>
-    <AndroidAsset Include="..\GalaxyLiveSubtitle.Core\Resources\default_models_manifest.json" Link="Assets\models_manifest.json" />
-  </ItemGroup>
 </Project>

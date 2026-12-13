@@ -24,7 +24,7 @@ public sealed class DynamicVadChunkerTests
             MaxUtteranceMs: 4_500,
             MinUtteranceMs: 180);
 
-        var chunker = new DynamicVadChunker(options);
+        using var chunker = new DynamicVadChunker(options);
         using var vad = new ScriptedVadEngine(speechFrames: true);
 
         // Feed 100 ms frames (1,600 samples each) for 4.5 seconds = 45 frames = 72,000 samples
@@ -50,7 +50,7 @@ public sealed class DynamicVadChunkerTests
     [Fact]
     public void ProcessFrame_SpeechFollowedBy350MsSilence_FlushesExactlyAtThreshold()
     {
-        var chunker = new DynamicVadChunker();
+        using var chunker = new DynamicVadChunker();
         using var vad = new ScriptedVadEngine(speechFrames: true);
 
         // 500 ms speech (8,000 samples)
@@ -75,7 +75,7 @@ public sealed class DynamicVadChunkerTests
     [Fact]
     public void ProcessFrame_NoiseClickBelow180Ms_IsDiscardedOnSilenceFlush()
     {
-        var chunker = new DynamicVadChunker();
+        using var chunker = new DynamicVadChunker();
         using var vad = new ScriptedVadEngine(speechFrames: true);
 
         // 150 ms click (2,400 samples < 2,880 MinUtteranceSamples)
@@ -95,7 +95,7 @@ public sealed class DynamicVadChunkerTests
     [Fact]
     public void ProcessFrame_BriefPauseUnder350Ms_MergesSurroundingSpeechIntoSingleUtterance()
     {
-        var chunker = new DynamicVadChunker();
+        using var chunker = new DynamicVadChunker();
         using var vad = new ScriptedVadEngine(speechFrames: true);
 
         // 300 ms speech (4,800) + 100 ms brief pause (1,600) + 300 ms speech (4,800) + 350 ms silence (5,600)
@@ -118,7 +118,7 @@ public sealed class DynamicVadChunkerTests
     [Fact]
     public void Reset_ClearsBufferedSamplesSilenceState_AndResetsVadEngine()
     {
-        var chunker = new DynamicVadChunker();
+        using var chunker = new DynamicVadChunker();
         using var vad = new ScriptedVadEngine(speechFrames: true);
 
         chunker.ProcessFrame(CreateSamples(6_400, 0.5f), vad);

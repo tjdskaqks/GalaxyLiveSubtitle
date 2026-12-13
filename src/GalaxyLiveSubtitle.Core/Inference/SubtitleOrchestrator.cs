@@ -502,6 +502,10 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         }
 
         Resume();
+        lock (_vadLock)
+        {
+            _chunker.Dispose();
+        }
         _processingLock.Dispose();
     }
 

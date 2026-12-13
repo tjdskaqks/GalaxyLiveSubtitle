@@ -1,322 +1,147 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using GalaxyLiveSubtitle.Core.Models;
+using GalaxyLiveSubtitle.Core.Serialization;
 
 namespace GalaxyLiveSubtitle.Core.Services;
 
-public static partial class ModelManifestParser
+public static class ModelManifestParser
 {
-    [GeneratedRegex("^[0-9a-fA-F]{64}$")]
-    private static partial Regex Sha256HexRegex();
-
     public static ModelsManifest Parse(string json)
     {
         if (string.IsNullOrWhiteSpace(json))
-        {
             throw new ManifestValidationException("Manifest JSON cannot be null or empty.");
-        }
 
-        JsonDocument document;
-        try
+        ManifestDto? dto;
+        try { dto = JsonSerializer.Deserialize(json, CoreJsonContext.Default.ManifestDto); }
+        catch (JsonException ex) { throw new ManifestValidationException($"Invalid manifest JSON syntax: {ex.Message}", ex); }
+
+        if (dto is null)
+            throw new ManifestValidationException("Manifest root must be a JSON object.");
+
+        var schemaVersion = RequireNonEmpty(dto.SchemaVersion, "schemaVersion", "manifest");
+        var updatedAt = ParseUpdatedAt(dto.UpdatedAt);
+        var catalogUrl = string.IsNullOrWhiteSpace(dto.CatalogUrl) ? null : dto.CatalogUrl;
+        if (catalogUrl is not null)
+            ValidateHttpsUrl(catalogUrl, "manifest.catalogUrl");
+
+        if (dto.Models is null || dto.Models.Count == 0)
+            throw new ManifestValidationException("Manifest must contain a non-empty 'models' array.");
+
+        var models = new List<ModelDescriptor>(dto.Models.Count);
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < dto.Models.Count; i++)
         {
-            document = JsonDocument.Parse(json);
+            var ctx = $"models[{i}]";
+            var item = dto.Models[i] ?? throw new ManifestValidationException($"{ctx} must be a JSON object.");
+            var descriptor = MapAndValidateModel(item, ctx);
+            if (!seenIds.Add(descriptor.Id))
+                throw new ManifestValidationException($"Duplicate model id '{descriptor.Id}' detected in manifest.");
+            models.Add(descriptor);
         }
-        catch (JsonException ex)
-        {
-            throw new ManifestValidationException($"Invalid manifest JSON syntax: {ex.Message}", ex);
-        }
 
-        using (document)
-        {
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                throw new ManifestValidationException("Manifest root must be a JSON object.");
-            }
-
-            var schemaVersion = GetRequiredString(root, "schemaVersion", "manifest");
-            var updatedAt = ParseUpdatedAt(root);
-            var catalogUrl = GetOptionalString(root, "catalogUrl");
-            if (!string.IsNullOrWhiteSpace(catalogUrl))
-            {
-                ValidateHttpsUrl(catalogUrl, "manifest.catalogUrl");
-            }
-
-            if (!root.TryGetProperty("models", out var modelsElement) || modelsElement.ValueKind != JsonValueKind.Array)
-            {
-                throw new ManifestValidationException("Manifest must contain a 'models' array.");
-            }
-
-            var models = new List<ModelDescriptor>();
-            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            var index = 0;
-            foreach (var item in modelsElement.EnumerateArray())
-            {
-                var context = $"models[{index}]";
-                if (item.ValueKind != JsonValueKind.Object)
-                {
-                    throw new ManifestValidationException($"{context} must be a JSON object.");
-                }
-
-                var descriptor = ParseModel(item, context);
-                if (!seenIds.Add(descriptor.Id))
-                {
-                    throw new ManifestValidationException($"Duplicate model id '{descriptor.Id}' detected in manifest.");
-                }
-
-                models.Add(descriptor);
-                index++;
-            }
-
-            if (models.Count == 0)
-            {
-                throw new ManifestValidationException("Manifest 'models' array must not be empty.");
-            }
-
-            return new ModelsManifest(schemaVersion, updatedAt, catalogUrl, models);
-        }
+        return new ModelsManifest(schemaVersion, updatedAt, catalogUrl, models);
     }
 
-    private static ModelDescriptor ParseModel(JsonElement element, string context)
+    internal static void ValidateHttpsUrl(string url, string fieldName)
     {
-        var id = GetRequiredString(element, "id", context);
-        ValidateSafePathSegment(id, $"{context}.id");
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            throw new ManifestValidationException($"'{fieldName}' must be a valid https:// URI. Got '{url}'.");
+    }
 
-        var displayName = GetOptionalString(element, "displayName")
-            ?? GetOptionalString(element, "name")
-            ?? id;
+    private static ModelDescriptor MapAndValidateModel(ManifestModelDto dto, string ctx)
+    {
+        var id = ValidateSafePathSegment(RequireNonEmpty(dto.Id, "id", ctx), $"{ctx}.id");
+        var displayName = !string.IsNullOrWhiteSpace(dto.DisplayName) ? dto.DisplayName
+            : !string.IsNullOrWhiteSpace(dto.Name) ? dto.Name : id;
 
-        var categoryRaw = GetRequiredString(element, "category", context);
-        var category = ParseStrictEnum<ModelCategory>(categoryRaw, $"{context}.category");
+        var category = ParseStrictEnum<ModelCategory>(RequireNonEmpty(dto.Category, "category", ctx), $"{ctx}.category");
+        var engineType = ParseStrictEnum<ModelEngineType>(RequireNonEmpty(dto.EngineType, "engineType", ctx), $"{ctx}.engineType");
+        var version = ValidateSafePathSegment(RequireNonEmpty(dto.Version, "version", ctx), $"{ctx}.version");
+        var fileName = ValidateSafeFileName(RequireNonEmpty(dto.FileName, "fileName", ctx), $"{ctx}.fileName");
+        var downloadUrl = RequireNonEmpty(dto.DownloadUrl, "downloadUrl", ctx);
+        ValidateHttpsUrl(downloadUrl, $"{ctx}.downloadUrl");
 
-        var engineRaw = GetRequiredString(element, "engineType", context);
-        var engineType = ParseStrictEnum<ModelEngineType>(engineRaw, $"{context}.engineType");
+        var sizeBytes = RequirePositiveSize(dto.FileSizeBytes ?? dto.SizeBytes, ctx);
+        var sha256 = ValidateAndNormalizeSha256(RequireNonEmpty(dto.Sha256, "sha256", ctx), $"{ctx}.sha256");
+        var promptTemplate = string.IsNullOrWhiteSpace(dto.PromptTemplate) ? null : dto.PromptTemplate;
+        var gpuLayers = dto.RecommendedGpuLayerCount ?? 0;
+        if (gpuLayers < 0)
+            throw new ManifestValidationException($"Property 'recommendedGpuLayerCount' in {ctx} must be a non-negative integer.");
 
-        var version = GetRequiredString(element, "version", context);
-        ValidateSafePathSegment(version, $"{context}.version");
-
-        var fileName = GetRequiredString(element, "fileName", context);
-        ValidateSafeFileName(fileName, $"{context}.fileName");
-
-        var downloadUrl = GetRequiredString(element, "downloadUrl", context);
-        ValidateHttpsUrl(downloadUrl, $"{context}.downloadUrl");
-
-        var fileSizeBytes = GetRequiredPositiveInt64(element, "fileSizeBytes", "sizeBytes", context);
-        var sha256 = ValidateAndNormalizeSha256(GetRequiredString(element, "sha256", context), $"{context}.sha256");
-
-        var promptTemplate = GetOptionalString(element, "promptTemplate");
-        var recommendedGpuLayerCount = GetOptionalNonNegativeInt32(element, "recommendedGpuLayerCount", context);
-
-        if (category == ModelCategory.Mt && engineType == ModelEngineType.LlamaCpp)
-        {
-            if (string.IsNullOrWhiteSpace(promptTemplate) || !promptTemplate.Contains("{source_text}", StringComparison.Ordinal))
-            {
-                throw new ManifestValidationException(
-                    $"{context} (MT/LlamaCpp) must define a non-empty 'promptTemplate' containing '{{source_text}}'.");
-            }
-        }
-
-        var companions = ParseCompanionFiles(element, fileName, context);
+        if (category == ModelCategory.Mt && engineType == ModelEngineType.LlamaCpp
+            && (promptTemplate is null || !promptTemplate.Contains("{source_text}", StringComparison.Ordinal)))
+            throw new ManifestValidationException($"{ctx} (MT/LlamaCpp) must define a non-empty 'promptTemplate' containing '{{source_text}}'.");
 
         return new ModelDescriptor(
-            Id: id,
-            DisplayName: displayName,
-            Category: category,
-            EngineType: engineType,
-            Version: version,
-            DownloadUrl: downloadUrl,
-            FileName: fileName,
-            FileSizeBytes: fileSizeBytes,
-            Sha256: sha256,
-            PromptTemplate: promptTemplate,
-            RecommendedGpuLayerCount: recommendedGpuLayerCount,
-            CompanionFiles: companions);
+            id, displayName, category, engineType, version,
+            downloadUrl, fileName, sizeBytes, sha256,
+            promptTemplate, gpuLayers, MapAndValidateCompanions(dto.CompanionFiles, fileName, ctx));
     }
 
-    private static List<CompanionFileDescriptor> ParseCompanionFiles(
-        JsonElement modelElement,
-        string primaryFileName,
-        string modelContext)
+    private static List<CompanionFileDescriptor> MapAndValidateCompanions(
+        List<ManifestCompanionDto?>? rawCompanions, string primaryFileName, string modelCtx)
     {
-        var result = new List<CompanionFileDescriptor>();
-        if (!modelElement.TryGetProperty("companionFiles", out var companionsElement)
-            || companionsElement.ValueKind == JsonValueKind.Null)
-        {
-            return result;
-        }
+        if (rawCompanions is null || rawCompanions.Count == 0) return [];
 
-        if (companionsElement.ValueKind != JsonValueKind.Array)
-        {
-            throw new ManifestValidationException($"{modelContext}.companionFiles must be a JSON array.");
-        }
+        var result = new List<CompanionFileDescriptor>(rawCompanions.Count);
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { primaryFileName };
 
-        var seenFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { primaryFileName };
-        var idx = 0;
-        foreach (var item in companionsElement.EnumerateArray())
+        for (var i = 0; i < rawCompanions.Count; i++)
         {
-            var ctx = $"{modelContext}.companionFiles[{idx}]";
-            if (item.ValueKind != JsonValueKind.Object)
-            {
-                throw new ManifestValidationException($"{ctx} must be a JSON object.");
-            }
-
-            var fileName = GetRequiredString(item, "fileName", ctx);
-            ValidateSafeFileName(fileName, $"{ctx}.fileName");
-            if (!seenFileNames.Add(fileName))
-            {
+            var ctx = $"{modelCtx}.companionFiles[{i}]";
+            var item = rawCompanions[i] ?? throw new ManifestValidationException($"{ctx} must be a JSON object.");
+            var fileName = ValidateSafeFileName(RequireNonEmpty(item.FileName, "fileName", ctx), $"{ctx}.fileName");
+            if (!seenNames.Add(fileName))
                 throw new ManifestValidationException($"Duplicate file name '{fileName}' in {ctx}.");
-            }
 
-            var downloadUrl = GetRequiredString(item, "downloadUrl", ctx);
+            var downloadUrl = RequireNonEmpty(item.DownloadUrl, "downloadUrl", ctx);
             ValidateHttpsUrl(downloadUrl, $"{ctx}.downloadUrl");
-
-            var sizeBytes = GetRequiredPositiveInt64(item, "fileSizeBytes", "sizeBytes", ctx);
-            var sha256 = ValidateAndNormalizeSha256(GetRequiredString(item, "sha256", ctx), $"{ctx}.sha256");
-
+            var sizeBytes = RequirePositiveSize(item.FileSizeBytes ?? item.SizeBytes, ctx);
+            var sha256 = ValidateAndNormalizeSha256(RequireNonEmpty(item.Sha256, "sha256", ctx), $"{ctx}.sha256");
             result.Add(new CompanionFileDescriptor(fileName, downloadUrl, sizeBytes, sha256));
-            idx++;
         }
 
         return result;
     }
 
-    private static DateTimeOffset ParseUpdatedAt(JsonElement root)
-    {
-        if (!root.TryGetProperty("updatedAt", out var prop) || prop.ValueKind == JsonValueKind.Null)
-        {
-            return DateTimeOffset.UtcNow;
-        }
+    private static DateTimeOffset ParseUpdatedAt(string? raw)
+        => raw is null ? DateTimeOffset.UtcNow
+            : DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+                ? parsed : throw new ManifestValidationException("Manifest 'updatedAt' must be a valid ISO-8601 timestamp.");
 
-        if (prop.ValueKind != JsonValueKind.String
-            || !DateTimeOffset.TryParse(prop.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
-        {
-            throw new ManifestValidationException("Manifest 'updatedAt' must be a valid ISO-8601 timestamp.");
-        }
+    private static string RequireNonEmpty(string? value, string prop, string ctx)
+        => string.IsNullOrWhiteSpace(value)
+            ? throw new ManifestValidationException($"Missing or empty required string property '{prop}' in {ctx}.") : value;
 
-        return parsed;
-    }
-
-    private static string GetRequiredString(JsonElement element, string propertyName, string context)
-    {
-        if (!element.TryGetProperty(propertyName, out var prop) || prop.ValueKind != JsonValueKind.String)
-        {
-            throw new ManifestValidationException($"Missing required string property '{propertyName}' in {context}.");
-        }
-
-        var value = prop.GetString();
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            throw new ManifestValidationException($"Property '{propertyName}' in {context} must not be empty.");
-        }
-
-        return value;
-    }
-
-    private static string? GetOptionalString(JsonElement element, string propertyName)
-    {
-        if (!element.TryGetProperty(propertyName, out var prop) || prop.ValueKind == JsonValueKind.Null)
-        {
-            return null;
-        }
-
-        if (prop.ValueKind != JsonValueKind.String)
-        {
-            throw new ManifestValidationException($"Property '{propertyName}' must be a string.");
-        }
-
-        var value = prop.GetString();
-        return string.IsNullOrWhiteSpace(value) ? null : value;
-    }
-
-    private static long GetRequiredPositiveInt64(
-        JsonElement element,
-        string primaryProperty,
-        string fallbackProperty,
-        string context)
-    {
-        JsonElement prop;
-        if (!element.TryGetProperty(primaryProperty, out prop)
-            && !element.TryGetProperty(fallbackProperty, out prop))
-        {
-            throw new ManifestValidationException(
-                $"Missing required positive integer property '{primaryProperty}' (or '{fallbackProperty}') in {context}.");
-        }
-
-        if (prop.ValueKind != JsonValueKind.Number || !prop.TryGetInt64(out var value) || value <= 0)
-        {
-            throw new ManifestValidationException(
-                $"Property '{primaryProperty}' in {context} must be a positive 64-bit integer.");
-        }
-
-        return value;
-    }
-
-    private static int GetOptionalNonNegativeInt32(JsonElement element, string propertyName, string context)
-    {
-        if (!element.TryGetProperty(propertyName, out var prop) || prop.ValueKind == JsonValueKind.Null)
-        {
-            return 0;
-        }
-
-        if (prop.ValueKind != JsonValueKind.Number || !prop.TryGetInt32(out var value) || value < 0)
-        {
-            throw new ManifestValidationException(
-                $"Property '{propertyName}' in {context} must be a non-negative integer.");
-        }
-
-        return value;
-    }
+    private static long RequirePositiveSize(long? value, string ctx)
+        => value is > 0 ? value.Value
+            : throw new ManifestValidationException($"Property 'fileSizeBytes' (or 'sizeBytes') in {ctx} must be a positive 64-bit integer.");
 
     private static TEnum ParseStrictEnum<TEnum>(string rawValue, string fieldName) where TEnum : struct, Enum
-    {
-        if (long.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
-            || !Enum.TryParse<TEnum>(rawValue, ignoreCase: true, out var parsed)
-            || !Enum.IsDefined(parsed))
-        {
-            throw new ManifestValidationException($"Invalid enum value '{rawValue}' for '{fieldName}'.");
-        }
-
-        return parsed;
-    }
-
-    private static void ValidateHttpsUrl(string url, string fieldName)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
-            || !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ManifestValidationException($"'{fieldName}' must be a valid https:// URI. Got '{url}'.");
-        }
-    }
+        => !long.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+           && Enum.TryParse<TEnum>(rawValue, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
+            ? parsed : throw new ManifestValidationException($"Invalid enum value '{rawValue}' for '{fieldName}'.");
 
     private static string ValidateAndNormalizeSha256(string sha256, string fieldName)
     {
-        if (!Sha256HexRegex().IsMatch(sha256))
-        {
+        Span<byte> decoded = stackalloc byte[32];
+        if (sha256.Length != 64 || Convert.FromHexString(sha256, decoded, out _, out var written) != OperationStatus.Done || written != 32)
             throw new ManifestValidationException($"'{fieldName}' must be a 64-character hexadecimal SHA-256 hash.");
-        }
-
-        return sha256.ToLowerInvariant();
+        return Convert.ToHexStringLower(decoded);
     }
 
-    private static void ValidateSafePathSegment(string value, string fieldName)
-    {
-        if (value is "." or ".."
-            || value.Contains('/')
-            || value.Contains('\\')
-            || value.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-        {
-            throw new ManifestValidationException($"'{fieldName}' contains invalid path characters: '{value}'.");
-        }
-    }
+    private static string ValidateSafePathSegment(string value, string fieldName)
+        => value is "." or ".." || value.Contains('/') || value.Contains('\\') || value.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            ? throw new ManifestValidationException($"'{fieldName}' contains invalid path characters: '{value}'.") : value;
 
-    private static void ValidateSafeFileName(string value, string fieldName)
+    private static string ValidateSafeFileName(string value, string fieldName)
     {
         ValidateSafePathSegment(value, fieldName);
-        if (!string.Equals(Path.GetFileName(value), value, StringComparison.Ordinal))
-        {
-            throw new ManifestValidationException($"'{fieldName}' must be a bare file name without directory traversal.");
-        }
+        return string.Equals(Path.GetFileName(value), value, StringComparison.Ordinal)
+            ? value : throw new ManifestValidationException($"'{fieldName}' must be a bare file name without directory traversal.");
     }
 }

@@ -6,6 +6,8 @@ using GalaxyLiveSubtitle.Core.Audio;
 using GalaxyLiveSubtitle.Core.Inference;
 using GalaxyLiveSubtitle.Core.Models;
 using GalaxyLiveSubtitle.Core.Services;
+using GalaxyLiveSubtitle.Tests.TestSupport;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace GalaxyLiveSubtitle.Tests.Inference;
@@ -37,7 +39,7 @@ public sealed class SubtitleOrchestratorTests
     public async Task KoreanUtterance_SkipsTranslationEngineCompletely_AndEmitsFinalKorean()
     {
         var sink = new RecordingSink();
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var vad = new AmplitudeVadEngine();
         using var stt = new FakeSttEngine((_, _) =>
             Task.FromResult(new SttTranscriptionResult("<|ko|><|NEUTRAL|><|Speech|><|withitn|>오늘 정말 반갑습니다.", null)));
@@ -70,7 +72,7 @@ public sealed class SubtitleOrchestratorTests
     public async Task ForeignUtterance_EmitsImmediatePreviewBeforeTranslation_ThenUpdatesWithTranslatedKoreanAndSlidingContext()
     {
         var sink = new RecordingSink();
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var vad = new AmplitudeVadEngine();
 
         var sttCalls = 0;
@@ -154,7 +156,7 @@ public sealed class SubtitleOrchestratorTests
     public async Task VolatileFadeOut_StaysVisibleAt3400Ms_AndFadesOutExactlyAt3500Ms()
     {
         var sink = new RecordingSink();
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var vad = new AmplitudeVadEngine();
         using var stt = new FakeSttEngine((_, _) =>
             Task.FromResult(new SttTranscriptionResult("<|ko|><|Speech|>잠시 뒤 사라집니다.", null)));
@@ -192,7 +194,7 @@ public sealed class SubtitleOrchestratorTests
     public async Task NewSubtitleBefore3500Ms_CancelsPreviousFadeOutTimerAndResetsCountdown()
     {
         var sink = new RecordingSink();
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var vad = new AmplitudeVadEngine();
 
         var sttCount = 0;
@@ -247,7 +249,7 @@ public sealed class SubtitleOrchestratorTests
     public async Task DiscontinuityPacket_FlushesVadChunkerContextAndTimer_AndProcessesPostSeekAudio()
     {
         var sink = new RecordingSink();
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var vad = new AmplitudeVadEngine();
 
         var sttCalls = 0;
@@ -302,7 +304,7 @@ public sealed class SubtitleOrchestratorTests
     public async Task NotifySeekDuringActiveTranslation_CancelsInFlightTranslation_AndEmitsClearedWithoutStaleOutput()
     {
         var sink = new RecordingSink();
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var vad = new AmplitudeVadEngine();
         using var stt = new FakeSttEngine((_, _) =>
             Task.FromResult(new SttTranscriptionResult("<|ja|><|Speech|>古いシーンのセリフ", null)));
@@ -388,7 +390,7 @@ public sealed class SubtitleOrchestratorTests
     public async Task HotSwapCoordinatorIntegration_DrainsInFlightInferenceBeforeDisposingOldEngine_AndResumesWithNewEngine()
     {
         var sink = new RecordingSink();
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         var timeline = new ConcurrentQueue<string>();
 
         var firstTranslateEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -399,10 +401,10 @@ public sealed class SubtitleOrchestratorTests
         using var coordinator = new EngineHotSwapCoordinator(factory, orchestrator);
         orchestrator.AttachCoordinator(coordinator);
 
-        var (vadRec, vadDesc) = CreateModelFixture("silero-vad", ModelCategory.Vad, ModelEngineType.SherpaOnnx);
-        var (sttRec, sttDesc) = CreateModelFixture("sensevoice", ModelCategory.Stt, ModelEngineType.SherpaOnnx);
-        var (mtV1Rec, mtV1Desc) = CreateModelFixture("mt-v1", ModelCategory.Mt, ModelEngineType.LlamaCpp);
-        var (mtV2Rec, mtV2Desc) = CreateModelFixture("mt-v2", ModelCategory.Mt, ModelEngineType.LlamaCpp);
+        var (vadRec, vadDesc) = TestModelFixtures.CreateModelFixture("silero-vad", ModelCategory.Vad, ModelEngineType.SherpaOnnx);
+        var (sttRec, sttDesc) = TestModelFixtures.CreateModelFixture("sensevoice", ModelCategory.Stt, ModelEngineType.SherpaOnnx);
+        var (mtV1Rec, mtV1Desc) = TestModelFixtures.CreateModelFixture("mt-v1", ModelCategory.Mt, ModelEngineType.LlamaCpp);
+        var (mtV2Rec, mtV2Desc) = TestModelFixtures.CreateModelFixture("mt-v2", ModelCategory.Mt, ModelEngineType.LlamaCpp);
 
         await coordinator.SwapVadEngineAsync(vadRec, vadDesc);
         await coordinator.SwapSttEngineAsync(sttRec, sttDesc);
@@ -452,7 +454,7 @@ public sealed class SubtitleOrchestratorTests
     public async Task ForeignUtterance_WhenTranslationEngineIsNull_EmitsPreviewAndFadesOutSafely()
     {
         var sink = new RecordingSink();
-        var time = new ManualTimeProvider();
+        var time = new FakeTimeProvider();
         using var vad = new AmplitudeVadEngine();
         using var stt = new FakeSttEngine((_, _) =>
             Task.FromResult(new SttTranscriptionResult("<|en|><|Speech|>Fallback preview only", null)));
@@ -478,37 +480,6 @@ public sealed class SubtitleOrchestratorTests
         time.Advance(TimeSpan.FromMilliseconds(3_500));
         Assert.Equal(2, sink.Events.Count);
         Assert.Equal(SubtitleStage.FadedOut, sink.Events[1].Stage);
-    }
-
-    private static (InstalledModelRecord, ModelDescriptor) CreateModelFixture(
-        string id,
-        ModelCategory category,
-        ModelEngineType engineType)
-    {
-        var desc = new ModelDescriptor(
-            Id: id,
-            DisplayName: id,
-            Category: category,
-            EngineType: engineType,
-            Version: "1.0.0",
-            DownloadUrl: $"https://cdn.example.com/{id}.bin",
-            FileName: $"{id}.bin",
-            FileSizeBytes: 1024,
-            Sha256: new string('a', 64),
-            PromptTemplate: category == ModelCategory.Mt ? "Translate {source_lang}:\n{context_block}{source_text}" : null);
-
-        var rec = new InstalledModelRecord(
-            ModelId: id,
-            Category: category,
-            EngineType: engineType,
-            Version: "1.0.0",
-            PrimaryFilePath: $"/tmp/{id}.bin",
-            CompanionFilePaths: new Dictionary<string, string>(),
-            InstalledAtUtc: DateTimeOffset.UtcNow,
-            TotalSizeBytes: 1024,
-            ImportedViaSaf: false);
-
-        return (rec, desc);
     }
 
     private sealed class RecordingSink : ISubtitleDisplaySink
@@ -666,27 +637,6 @@ public sealed class SubtitleOrchestratorTests
             }
 
             public void Dispose() => timeline.Enqueue($"Dispose:{modelId}");
-        }
-    }
-
-    private sealed class TrackingArrayPool : ArrayPool<float>
-    {
-        private int _rentCount;
-        private int _returnCount;
-
-        public int RentCount => Volatile.Read(ref _rentCount);
-        public int ReturnCount => Volatile.Read(ref _returnCount);
-
-        public override float[] Rent(int minimumLength)
-        {
-            Interlocked.Increment(ref _rentCount);
-            return ArrayPool<float>.Shared.Rent(minimumLength);
-        }
-
-        public override void Return(float[] array, bool clearArray = false)
-        {
-            Interlocked.Increment(ref _returnCount);
-            ArrayPool<float>.Shared.Return(array, clearArray);
         }
     }
 }

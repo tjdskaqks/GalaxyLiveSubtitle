@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using GalaxyLiveSubtitle.Core.Abstractions;
 using GalaxyLiveSubtitle.Core.Models;
 using GalaxyLiveSubtitle.Core.Services;
+using GalaxyLiveSubtitle.Tests.TestSupport;
 using Xunit;
 
 namespace GalaxyLiveSubtitle.Tests.Models;
@@ -16,8 +17,8 @@ public sealed class EngineHotSwapCoordinatorTests
         var factory = new RecordingEngineFactory(timeline);
         using var coordinator = new EngineHotSwapCoordinator(factory, gate);
 
-        var (rec1, desc1) = CreateFixture("stt-v1", ModelCategory.Stt, ModelEngineType.SherpaOnnx);
-        var (rec2, desc2) = CreateFixture("stt-v2", ModelCategory.Stt, ModelEngineType.SherpaOnnx);
+        var (rec1, desc1) = TestModelFixtures.CreateModelFixture("stt-v1", ModelCategory.Stt, ModelEngineType.SherpaOnnx);
+        var (rec2, desc2) = TestModelFixtures.CreateModelFixture("stt-v2", ModelCategory.Stt, ModelEngineType.SherpaOnnx);
 
         await coordinator.SwapSttEngineAsync(rec1, desc1);
         Assert.Equal("stt-v1", coordinator.ActiveSttModelId);
@@ -45,9 +46,9 @@ public sealed class EngineHotSwapCoordinatorTests
         EngineSwapFailedEventArgs? failedArgs = null;
         coordinator.SwapFailed += (_, e) => failedArgs = e;
 
-        var (rec1, desc1) = CreateFixture("hy-mt-v1", ModelCategory.Mt, ModelEngineType.LlamaCpp);
-        var (recBad, descBad) = CreateFixture("broken-mt", ModelCategory.Mt, ModelEngineType.LlamaCpp);
-        var (rec2, desc2) = CreateFixture("qwen-mt-v2", ModelCategory.Mt, ModelEngineType.LlamaCpp);
+        var (rec1, desc1) = TestModelFixtures.CreateModelFixture("hy-mt-v1", ModelCategory.Mt, ModelEngineType.LlamaCpp);
+        var (recBad, descBad) = TestModelFixtures.CreateModelFixture("broken-mt", ModelCategory.Mt, ModelEngineType.LlamaCpp);
+        var (rec2, desc2) = TestModelFixtures.CreateModelFixture("qwen-mt-v2", ModelCategory.Mt, ModelEngineType.LlamaCpp);
 
         await coordinator.SwapTranslationEngineAsync(rec1, desc1);
         Assert.Equal("hy-mt-v1", coordinator.ActiveTranslationModelId);
@@ -91,9 +92,9 @@ public sealed class EngineHotSwapCoordinatorTests
 
         using var coordinator = new EngineHotSwapCoordinator(factory, gate);
 
-        var (vadRec, vadDesc) = CreateFixture("vad-v5", ModelCategory.Vad, ModelEngineType.SherpaOnnx);
-        var (sttRec, sttDesc) = CreateFixture("stt-v1", ModelCategory.Stt, ModelEngineType.SherpaOnnx);
-        var (mtRec, mtDesc) = CreateFixture("mt-v1", ModelCategory.Mt, ModelEngineType.LlamaCpp);
+        var (vadRec, vadDesc) = TestModelFixtures.CreateModelFixture("vad-v5", ModelCategory.Vad, ModelEngineType.SherpaOnnx);
+        var (sttRec, sttDesc) = TestModelFixtures.CreateModelFixture("stt-v1", ModelCategory.Stt, ModelEngineType.SherpaOnnx);
+        var (mtRec, mtDesc) = TestModelFixtures.CreateModelFixture("mt-v1", ModelCategory.Mt, ModelEngineType.LlamaCpp);
 
         await Task.WhenAll(
             coordinator.SwapVadEngineAsync(vadRec, vadDesc),
@@ -116,9 +117,9 @@ public sealed class EngineHotSwapCoordinatorTests
         var factory = new RecordingEngineFactory(timeline);
         var coordinator = new EngineHotSwapCoordinator(factory, gate);
 
-        var (vadRec, vadDesc) = CreateFixture("vad-1", ModelCategory.Vad, ModelEngineType.SherpaOnnx);
-        var (sttRec, sttDesc) = CreateFixture("stt-1", ModelCategory.Stt, ModelEngineType.SherpaOnnx);
-        var (mtRec, mtDesc) = CreateFixture("mt-1", ModelCategory.Mt, ModelEngineType.LlamaCpp);
+        var (vadRec, vadDesc) = TestModelFixtures.CreateModelFixture("vad-1", ModelCategory.Vad, ModelEngineType.SherpaOnnx);
+        var (sttRec, sttDesc) = TestModelFixtures.CreateModelFixture("stt-1", ModelCategory.Stt, ModelEngineType.SherpaOnnx);
+        var (mtRec, mtDesc) = TestModelFixtures.CreateModelFixture("mt-1", ModelCategory.Mt, ModelEngineType.LlamaCpp);
 
         await coordinator.SwapVadEngineAsync(vadRec, vadDesc);
         await coordinator.SwapSttEngineAsync(sttRec, sttDesc);
@@ -144,39 +145,11 @@ public sealed class EngineHotSwapCoordinatorTests
         var factory = new RecordingEngineFactory(timeline);
         using var coordinator = new EngineHotSwapCoordinator(factory, gate);
 
-        var (vadRec, vadDesc) = CreateFixture("vad-wrong", ModelCategory.Vad, ModelEngineType.SherpaOnnx);
+        var (vadRec, vadDesc) = TestModelFixtures.CreateModelFixture("vad-wrong", ModelCategory.Vad, ModelEngineType.SherpaOnnx);
 
         await Assert.ThrowsAsync<ArgumentException>(() => coordinator.SwapSttEngineAsync(vadRec, vadDesc));
         Assert.Equal(0, gate.PauseCount);
         Assert.Equal(0, gate.ResumeCount);
-    }
-
-    private static (InstalledModelRecord, ModelDescriptor) CreateFixture(string id, ModelCategory category, ModelEngineType engineType)
-    {
-        var desc = new ModelDescriptor(
-            Id: id,
-            DisplayName: id,
-            Category: category,
-            EngineType: engineType,
-            Version: "1.0.0",
-            DownloadUrl: $"https://cdn.example.com/{id}.bin",
-            FileName: $"{id}.bin",
-            FileSizeBytes: 1024,
-            Sha256: new string('a', 64),
-            PromptTemplate: category == ModelCategory.Mt ? "{source_text}" : null);
-
-        var rec = new InstalledModelRecord(
-            ModelId: id,
-            Category: category,
-            EngineType: engineType,
-            Version: "1.0.0",
-            PrimaryFilePath: $"/tmp/{id}.bin",
-            CompanionFilePaths: new Dictionary<string, string>(),
-            InstalledAtUtc: DateTimeOffset.UtcNow,
-            TotalSizeBytes: 1024,
-            ImportedViaSaf: false);
-
-        return (rec, desc);
     }
 
     private static void InterlockedMax(ref int target, int value)

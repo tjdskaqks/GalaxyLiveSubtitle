@@ -1,38 +1,11 @@
-using System.Buffers;
-using System.Buffers.Binary;
 using GalaxyLiveSubtitle.Core.Audio;
+using GalaxyLiveSubtitle.Tests.TestSupport;
 using Xunit;
 
 namespace GalaxyLiveSubtitle.Tests.Audio;
 
 public sealed class AudioCaptureChannelProducerTests
 {
-    private static byte[] Create48kStereoPcm16SineBytes(int frames, double frequencyHz = 1_000.0, short peak = 16_000)
-    {
-        var bytes = new byte[frames * 2 * sizeof(short)];
-        for (var i = 0; i < frames; i++)
-        {
-            var sample = (short)(Math.Sin(2.0 * Math.PI * frequencyHz * i / 48_000.0) * peak);
-            BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan((i * 2) * 2, 2), sample);
-            BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan((i * 2 + 1) * 2, 2), sample);
-        }
-
-        return bytes;
-    }
-
-    private static float[] Create48kStereoFloatSine(int frames, double frequencyHz = 1_000.0, float amplitude = 0.5f)
-    {
-        var samples = new float[frames * 2];
-        for (var i = 0; i < frames; i++)
-        {
-            var s = MathF.Sin((float)(2.0 * Math.PI * frequencyHz * i / 48_000.0)) * amplitude;
-            samples[i * 2] = s;
-            samples[i * 2 + 1] = s;
-        }
-
-        return samples;
-    }
-
     [Fact]
     public void AudioFramePacket_PooledLifecycle_ReturnsBufferOnce_AndGuardsAgainstUseAfterDispose()
     {
@@ -62,8 +35,8 @@ public sealed class AudioCaptureChannelProducerTests
     public async Task PublishPcm16AndFloat32Frames_Produces16kMonoPacketsOnChannelReader()
     {
         using var producer = new AudioCaptureChannelProducer(new AudioCaptureFormat(48_000, 2, 16_000));
-        var pcmBytes = Create48kStereoPcm16SineBytes(frames: 960); // 20 ms -> 320 mono samples
-        var floatSamples = Create48kStereoFloatSine(frames: 960);
+        var pcmBytes = TestAudioSignals.CreateStereoPcm16SineBytes(frames: 960); // 20 ms -> 320 mono samples
+        var floatSamples = TestAudioSignals.CreateStereoFloatSine(frames: 960, amplitude: 0.5f);
 
         Assert.True(producer.PublishPcm16Frame(pcmBytes, timestampMs: 100));
         Assert.True(producer.PublishFloat32Frame(floatSamples, timestampMs: 120));
@@ -105,7 +78,7 @@ public sealed class AudioCaptureChannelProducerTests
             capacity: capacity,
             arrayPool: trackingPool);
 
-        var frameBytes = Create48kStereoPcm16SineBytes(frames: 960);
+        var frameBytes = TestAudioSignals.CreateStereoPcm16SineBytes(frames: 960);
 
         for (var i = 0; i < totalWrites; i++)
         {
@@ -178,7 +151,7 @@ public sealed class AudioCaptureChannelProducerTests
     public async Task TriggerManualSeek_PublishesDiscontinuityMarker_AndResetsState()
     {
         using var producer = new AudioCaptureChannelProducer();
-        var frame = Create48kStereoFloatSine(frames: 960);
+        var frame = TestAudioSignals.CreateStereoFloatSine(frames: 960, amplitude: 0.5f);
 
         Assert.True(producer.PublishFloat32Frame(frame, timestampMs: 5_000));
         Assert.True(producer.TriggerManualSeek(timestampMs: 1_000));
@@ -213,7 +186,7 @@ public sealed class AudioCaptureChannelProducerTests
     {
         var trackingPool = new TrackingArrayPool();
         using var producer = new AudioCaptureChannelProducer(arrayPool: trackingPool);
-        var frame = Create48kStereoPcm16SineBytes(frames: 960);
+        var frame = TestAudioSignals.CreateStereoPcm16SineBytes(frames: 960);
 
         producer.Complete();
 
@@ -228,7 +201,7 @@ public sealed class AudioCaptureChannelProducerTests
     {
         var trackingPool = new TrackingArrayPool();
         using var producer = new AudioCaptureChannelProducer(capacity: 32, arrayPool: trackingPool);
-        var frameBytes = Create48kStereoPcm16SineBytes(frames: 960);
+        var frameBytes = TestAudioSignals.CreateStereoPcm16SineBytes(frames: 960);
 
         var writer1 = Task.Run(() =>
         {
@@ -260,26 +233,5 @@ public sealed class AudioCaptureChannelProducerTests
 
         Assert.Equal(producer.PublishedFrameCount, drained + producer.DroppedOrOverwrittenCount);
         Assert.Equal(trackingPool.RentCount, trackingPool.ReturnCount);
-    }
-
-    private sealed class TrackingArrayPool : ArrayPool<float>
-    {
-        private int _rentCount;
-        private int _returnCount;
-
-        public int RentCount => Volatile.Read(ref _rentCount);
-        public int ReturnCount => Volatile.Read(ref _returnCount);
-
-        public override float[] Rent(int minimumLength)
-        {
-            Interlocked.Increment(ref _rentCount);
-            return ArrayPool<float>.Shared.Rent(minimumLength);
-        }
-
-        public override void Return(float[] array, bool clearArray = false)
-        {
-            Interlocked.Increment(ref _returnCount);
-            ArrayPool<float>.Shared.Return(array, clearArray);
-        }
     }
 }

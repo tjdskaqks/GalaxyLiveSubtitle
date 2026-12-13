@@ -300,13 +300,7 @@ public sealed class SubtitleRuntimeHost
         CancellationToken ct)
     {
         var candidates = installed
-            .Where(m => category switch
-            {
-                ModelCategory.Vad => m.Category == ModelCategory.Vad,
-                ModelCategory.Stt => m.Category is ModelCategory.Stt or ModelCategory.Omni,
-                ModelCategory.Mt => m.Category is ModelCategory.Mt or ModelCategory.Omni,
-                _ => m.Category == category
-            })
+            .Where(m => m.Category.IsValidForRole(category))
             .OrderByDescending(static m => m.InstalledAtUtc)
             .ToList();
 

@@ -1,26 +1,16 @@
 using GalaxyLiveSubtitle.Core.Audio;
+using GalaxyLiveSubtitle.Tests.TestSupport;
 using Xunit;
 
 namespace GalaxyLiveSubtitle.Tests.Audio;
 
 public sealed class SeekDiscontinuityDetectorTests
 {
-    private static float[] CreateConstantAmplitudeFrame(float amplitude, int length = 320)
-    {
-        var samples = new float[length];
-        for (var i = 0; i < length; i++)
-        {
-            samples[i] = (i % 2 == 0) ? amplitude : -amplitude;
-        }
-
-        return samples;
-    }
-
     [Fact]
     public void ContinuousSpeechFrames_ReturnFalse()
     {
         var detector = new SeekDiscontinuityDetector();
-        var speech = CreateConstantAmplitudeFrame(0.12f);
+        var speech = TestAudioSignals.CreateAlternatingAmplitude(0.12f);
 
         for (var i = 0; i < 50; i++)
         {
@@ -32,7 +22,7 @@ public sealed class SeekDiscontinuityDetectorTests
     public void TimestampGapAtOrAboveThreshold_DetectsDiscontinuity()
     {
         var detector = new SeekDiscontinuityDetector(new SeekDetectorOptions(TimestampGapThresholdMs: 650));
-        var speech = CreateConstantAmplitudeFrame(0.10f);
+        var speech = TestAudioSignals.CreateAlternatingAmplitude(0.10f);
 
         Assert.False(detector.EvaluateFrame(speech, 1_000));
         Assert.False(detector.EvaluateFrame(speech, 1_020));
@@ -45,7 +35,7 @@ public sealed class SeekDiscontinuityDetectorTests
     public void TimestampRewind_DetectsDiscontinuity()
     {
         var detector = new SeekDiscontinuityDetector();
-        var speech = CreateConstantAmplitudeFrame(0.10f);
+        var speech = TestAudioSignals.CreateAlternatingAmplitude(0.10f);
 
         Assert.False(detector.EvaluateFrame(speech, 5_000));
         Assert.False(detector.EvaluateFrame(speech, 5_020));
@@ -59,8 +49,8 @@ public sealed class SeekDiscontinuityDetectorTests
     public void NormalConversationalSilencePause_DoesNotFalseTrigger(int pauseDurationMs)
     {
         var detector = new SeekDiscontinuityDetector();
-        var speech = CreateConstantAmplitudeFrame(0.12f);
-        var silence = CreateConstantAmplitudeFrame(0.0005f);
+        var speech = TestAudioSignals.CreateAlternatingAmplitude(0.12f);
+        var silence = TestAudioSignals.CreateAlternatingAmplitude(0.0005f);
 
         long ts = 0;
         // Initial active speech (200 ms)
@@ -93,9 +83,9 @@ public sealed class SeekDiscontinuityDetectorTests
             MinStallDurationMs: 550,
             EnableEnergyBurstDetection: true));
 
-        var speech = CreateConstantAmplitudeFrame(0.10f);
+        var speech = TestAudioSignals.CreateAlternatingAmplitude(0.10f);
         var digitalSilence = new float[320];
-        var abruptBurst = CreateConstantAmplitudeFrame(0.20f);
+        var abruptBurst = TestAudioSignals.CreateAlternatingAmplitude(0.20f);
 
         long ts = 0;
         // Prior active playback
@@ -123,7 +113,7 @@ public sealed class SeekDiscontinuityDetectorTests
     {
         var detector = new SeekDiscontinuityDetector();
         var silence = new float[320];
-        var speech = CreateConstantAmplitudeFrame(0.18f);
+        var speech = TestAudioSignals.CreateAlternatingAmplitude(0.18f);
 
         long ts = 0;
         for (var i = 0; i < 50; i++) // 1 full second of initial silence
@@ -140,7 +130,7 @@ public sealed class SeekDiscontinuityDetectorTests
     public void Reset_ClearsPreviousTimestampAndStallState()
     {
         var detector = new SeekDiscontinuityDetector();
-        var speech = CreateConstantAmplitudeFrame(0.12f);
+        var speech = TestAudioSignals.CreateAlternatingAmplitude(0.12f);
 
         Assert.False(detector.EvaluateFrame(speech, 10_000));
         detector.Reset();

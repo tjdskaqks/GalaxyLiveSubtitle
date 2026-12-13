@@ -121,28 +121,23 @@ public static class ModelCatalogPresenter
     {
         ArgumentNullException.ThrowIfNull(installedModels);
 
-        var hasVad = installedModels.Any(static m => m.Category == ModelCategory.Vad);
-        var hasStt = installedModels.Any(static m => m.Category is ModelCategory.Stt or ModelCategory.Omni);
+        var hasVad = installedModels.Any(static m => m.Category.SupportsVad());
+        var hasStt = installedModels.Any(static m => m.Category.SupportsStt());
         if (!requireTranslationModel)
         {
             return hasVad && hasStt;
         }
 
-        var hasMt = installedModels.Any(static m => m.Category is ModelCategory.Mt or ModelCategory.Omni);
+        var hasMt = installedModels.Any(static m => m.Category.SupportsTranslation());
         return hasVad && hasStt && hasMt;
     }
 
     private static bool IsActiveInCategory(ModelDescriptor descriptor, ActiveModelSelection active)
     {
-        return descriptor.Category switch
-        {
-            ModelCategory.Vad => string.Equals(active.ActiveVadModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase),
-            ModelCategory.Stt => string.Equals(active.ActiveSttModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase),
-            ModelCategory.Mt => string.Equals(active.ActiveTranslationModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase),
-            ModelCategory.Omni => string.Equals(active.ActiveSttModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase)
-                                  || string.Equals(active.ActiveTranslationModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase),
-            _ => false
-        };
+        var category = descriptor.Category;
+        return (category.SupportsVad() && string.Equals(active.ActiveVadModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase))
+               || (category.SupportsStt() && string.Equals(active.ActiveSttModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase))
+               || (category.SupportsTranslation() && string.Equals(active.ActiveTranslationModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase));
     }
 
     private static int GetCategorySortOrder(ModelCategory category) => category switch

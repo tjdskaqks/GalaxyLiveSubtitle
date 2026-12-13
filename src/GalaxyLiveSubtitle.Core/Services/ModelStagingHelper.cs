@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Security.Cryptography;
+using CommunityToolkit.HighPerformance.Buffers;
 using GalaxyLiveSubtitle.Core.Abstractions;
 using GalaxyLiveSubtitle.Core.Models;
 
@@ -10,9 +11,115 @@ internal static class ModelStagingHelper
     public const int StreamBufferSizeBytes = 81920; // 80 KB
     public const double StorageSafetyMarginMultiplier = 1.1;
 
-    public readonly record struct StagedFile(string FileName, string TempPath, string FinalPath, bool IsPrimary);
+    private readonly record struct StagedFile(string FileName, string TempPath, string FinalPath, bool IsPrimary);
 
-    public static void EnsureSufficientStorage(
+    public static async Task<InstalledModelRecord> StageAndRegisterModelAsync(
+        string modelsRootDirectory,
+        IDiskSpaceProbe diskSpaceProbe,
+        InstalledModelRegistry registry,
+        ModelDescriptor descriptor,
+        Func<CancellationToken, Task<Stream>> openPrimaryStreamAsync,
+        Func<CompanionFileDescriptor, CancellationToken, Task<Stream>> openCompanionStreamAsync,
+        bool importedViaSaf,
+        IProgress<DownloadProgress>? progress,
+        CancellationToken ct)
+    {
+        EnsureSufficientStorage(diskSpaceProbe, modelsRootDirectory, descriptor, progress);
+
+        var versionDir = GetVersionDirectory(modelsRootDirectory, descriptor);
+        Directory.CreateDirectory(versionDir);
+
+        var totalExpectedBytes = descriptor.TotalRequiredBytes;
+        var stagedFiles = new List<StagedFile>(1 + descriptor.CompanionFiles.Count);
+        var createdTempPaths = new List<string>(1 + descriptor.CompanionFiles.Count);
+        long totalBytesWritten = 0;
+
+        try
+        {
+            var primaryTmp = Path.Combine(versionDir, $"{descriptor.FileName}.tmp");
+            var primaryFinal = Path.Combine(versionDir, descriptor.FileName);
+            createdTempPaths.Add(primaryTmp);
+
+            await using (var primaryStream = await openPrimaryStreamAsync(ct).ConfigureAwait(false))
+            {
+                totalBytesWritten += await StreamHashAndVerifyToTempAsync(
+                    primaryStream,
+                    primaryTmp,
+                    descriptor.Sha256,
+                    descriptor.Id,
+                    descriptor.FileName,
+                    bytesBeforeFile: totalBytesWritten,
+                    totalExpectedBytes,
+                    progress,
+                    ct).ConfigureAwait(false);
+            }
+
+            stagedFiles.Add(new StagedFile(descriptor.FileName, primaryTmp, primaryFinal, IsPrimary: true));
+
+            foreach (var companion in descriptor.CompanionFiles)
+            {
+                var companionTmp = Path.Combine(versionDir, $"{companion.FileName}.tmp");
+                var companionFinal = Path.Combine(versionDir, companion.FileName);
+                createdTempPaths.Add(companionTmp);
+
+                await using (var companionStream = await openCompanionStreamAsync(companion, ct).ConfigureAwait(false))
+                {
+                    totalBytesWritten += await StreamHashAndVerifyToTempAsync(
+                        companionStream,
+                        companionTmp,
+                        companion.Sha256,
+                        descriptor.Id,
+                        companion.FileName,
+                        bytesBeforeFile: totalBytesWritten,
+                        totalExpectedBytes,
+                        progress,
+                        ct).ConfigureAwait(false);
+                }
+
+                stagedFiles.Add(new StagedFile(companion.FileName, companionTmp, companionFinal, IsPrimary: false));
+            }
+
+            MoveStagedFilesAtomically(stagedFiles, descriptor.Id, totalBytesWritten, progress);
+
+            var companionPaths = stagedFiles
+                .Where(static f => !f.IsPrimary)
+                .ToDictionary(static f => f.FileName, static f => f.FinalPath, StringComparer.Ordinal);
+
+            var record = new InstalledModelRecord(
+                ModelId: descriptor.Id,
+                Category: descriptor.Category,
+                EngineType: descriptor.EngineType,
+                Version: descriptor.Version,
+                PrimaryFilePath: primaryFinal,
+                CompanionFilePaths: companionPaths,
+                InstalledAtUtc: DateTimeOffset.UtcNow,
+                TotalSizeBytes: totalBytesWritten,
+                ImportedViaSaf: importedViaSaf);
+
+            await registry.UpsertAsync(record, ct).ConfigureAwait(false);
+
+            progress?.Report(new DownloadProgress(
+                descriptor.Id,
+                descriptor.FileName,
+                BytesReceived: totalBytesWritten,
+                TotalBytes: totalBytesWritten,
+                Percentage: 100.0,
+                Phase: DownloadPhase.Completed));
+
+            return record;
+        }
+        catch
+        {
+            foreach (var path in createdTempPaths)
+            {
+                AtomicFileStore.SafeDeleteFile(path);
+            }
+
+            throw;
+        }
+    }
+
+    private static void EnsureSufficientStorage(
         IDiskSpaceProbe diskSpaceProbe,
         string modelsRootDirectory,
         ModelDescriptor descriptor,
@@ -35,14 +142,14 @@ internal static class ModelStagingHelper
         }
     }
 
-    public static string GetVersionDirectory(string modelsRootDirectory, ModelDescriptor descriptor)
+    private static string GetVersionDirectory(string modelsRootDirectory, ModelDescriptor descriptor)
         => Path.Combine(
             modelsRootDirectory,
             descriptor.Category.ToString().ToLowerInvariant(),
             descriptor.Id,
             descriptor.Version);
 
-    public static async Task<long> StreamHashAndVerifyToTempAsync(
+    private static async Task<long> StreamHashAndVerifyToTempAsync(
         Stream sourceStream,
         string tempPath,
         string expectedSha256,
@@ -54,69 +161,77 @@ internal static class ModelStagingHelper
         CancellationToken ct)
     {
         using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var buffer = ArrayPool<byte>.Shared.Rent(StreamBufferSizeBytes);
+        using var bufferOwner = MemoryOwner<byte>.Allocate(StreamBufferSizeBytes);
+        var buffer = bufferOwner.Memory;
         long fileBytesWritten = 0;
 
-        try
+        await using (var destination = new FileStream(
+            tempPath,
+            FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            StreamBufferSizeBytes,
+            useAsync: true))
         {
-            await using (var destination = new FileStream(
-                tempPath,
-                FileMode.Create,
-                FileAccess.Write,
-                FileShare.None,
-                StreamBufferSizeBytes,
-                useAsync: true))
+            int bytesRead;
+            while ((bytesRead = await sourceStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
             {
-                int bytesRead;
-                while ((bytesRead = await sourceStream.ReadAsync(buffer.AsMemory(0, StreamBufferSizeBytes), ct).ConfigureAwait(false)) > 0)
-                {
-                    hasher.AppendData(buffer, 0, bytesRead);
-                    await destination.WriteAsync(buffer.AsMemory(0, bytesRead), ct).ConfigureAwait(false);
-                    fileBytesWritten += bytesRead;
+                var slice = buffer[..bytesRead];
+                hasher.AppendData(slice.Span);
+                await destination.WriteAsync(slice, ct).ConfigureAwait(false);
+                fileBytesWritten += bytesRead;
 
-                    var cumulative = bytesBeforeFile + fileBytesWritten;
-                    var percentage = totalExpectedBytes > 0
-                        ? Math.Clamp(cumulative * 100.0 / totalExpectedBytes, 0.0, 99.9)
-                        : 0.0;
+                var cumulative = bytesBeforeFile + fileBytesWritten;
+                var percentage = totalExpectedBytes > 0
+                    ? Math.Clamp(cumulative * 100.0 / totalExpectedBytes, 0.0, 99.9)
+                    : 0.0;
 
-                    progress?.Report(new DownloadProgress(
-                        modelId,
-                        fileName,
-                        BytesReceived: cumulative,
-                        TotalBytes: totalExpectedBytes,
-                        Percentage: percentage,
-                        Phase: DownloadPhase.Downloading));
-                }
-
-                await destination.FlushAsync(ct).ConfigureAwait(false);
+                progress?.Report(new DownloadProgress(
+                    modelId,
+                    fileName,
+                    BytesReceived: cumulative,
+                    TotalBytes: totalExpectedBytes,
+                    Percentage: percentage,
+                    Phase: DownloadPhase.Downloading));
             }
 
-            progress?.Report(new DownloadProgress(
-                modelId,
-                fileName,
-                BytesReceived: bytesBeforeFile + fileBytesWritten,
-                TotalBytes: totalExpectedBytes,
-                Percentage: totalExpectedBytes > 0
-                    ? Math.Clamp((bytesBeforeFile + fileBytesWritten) * 100.0 / totalExpectedBytes, 0.0, 99.9)
-                    : 0.0,
-                Phase: DownloadPhase.VerifyingHash));
-
-            var actualSha256 = Convert.ToHexStringLower(hasher.GetHashAndReset());
-            var normalizedExpected = expectedSha256.ToLowerInvariant();
-            if (!string.Equals(actualSha256, normalizedExpected, StringComparison.Ordinal))
-            {
-                throw new ModelIntegrityException(fileName, normalizedExpected, actualSha256);
-            }
-
-            return fileBytesWritten;
+            await destination.FlushAsync(ct).ConfigureAwait(false);
         }
-        finally
+
+        progress?.Report(new DownloadProgress(
+            modelId,
+            fileName,
+            BytesReceived: bytesBeforeFile + fileBytesWritten,
+            TotalBytes: totalExpectedBytes,
+            Percentage: totalExpectedBytes > 0
+                ? Math.Clamp((bytesBeforeFile + fileBytesWritten) * 100.0 / totalExpectedBytes, 0.0, 99.9)
+                : 0.0,
+            Phase: DownloadPhase.VerifyingHash));
+
+        VerifySha256ZeroAlloc(hasher, expectedSha256, fileName);
+        return fileBytesWritten;
+    }
+
+    private static void VerifySha256ZeroAlloc(IncrementalHash hasher, string expectedSha256, string fileName)
+    {
+        Span<byte> actualHash = stackalloc byte[32];
+        hasher.GetCurrentHash(actualHash);
+
+        Span<byte> expectedHash = stackalloc byte[32];
+        var expectedValid = expectedSha256.Length == 64
+            && Convert.FromHexString(expectedSha256, expectedHash, out _, out var written) == OperationStatus.Done
+            && written == 32;
+
+        if (!expectedValid || !CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            throw new ModelIntegrityException(
+                fileName,
+                expectedSha256.ToLowerInvariant(),
+                Convert.ToHexStringLower(actualHash));
         }
     }
 
-    public static void MoveStagedFilesAtomically(
+    private static void MoveStagedFilesAtomically(
         IReadOnlyList<StagedFile> stagedFiles,
         string modelId,
         long totalBytesWritten,
@@ -132,25 +247,7 @@ internal static class ModelStagingHelper
 
         foreach (var file in stagedFiles)
         {
-            File.Move(file.TempPath, file.FinalPath, overwrite: true);
-        }
-    }
-
-    public static void CleanupTempFiles(IEnumerable<string> tempPaths)
-    {
-        foreach (var path in tempPaths)
-        {
-            if (File.Exists(path))
-            {
-                try
-                {
-                    File.Delete(path);
-                }
-                catch (IOException)
-                {
-                    // Best-effort cleanup of temp file.
-                }
-            }
+            AtomicFileStore.MoveFileAtomically(file.TempPath, file.FinalPath);
         }
     }
 }
