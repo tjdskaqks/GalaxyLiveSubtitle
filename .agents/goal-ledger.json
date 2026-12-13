@@ -10,10 +10,10 @@
     {
       "id": "S1",
       "title": "S1: SDK 환경 자동 구축(JDK 21, Android SDK 34/35, .NET 10 Android 워크로드) + ADR 확정 + 솔루션 스캐폴딩 및 Rider 연동",
-      "passes": false,
-      "commitSha": null,
-      "notes": null,
-      "passedAt": null
+      "passes": true,
+      "commitSha": "3acb976",
+      "notes": "JDK 21 + Android SDK 34/35/36 + .NET 10.0.405 Android workload installed; ADR-001 & solution scaffold built with APK output (0 errors, 1/1 test pass).",
+      "passedAt": "2026-12-13T09:25:44.615Z"
     },
     {
       "id": "S2",
