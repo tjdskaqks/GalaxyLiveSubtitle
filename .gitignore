@@ -1,0 +1,21 @@
+# Build outputs
+bin/
+obj/
+*.apk
+*.aab
+*.keystore
+*.jks
+*.tmp
+
+# IDE & user files
+.vs/
+.idea/
+*.user
+*.suo
+*.sln.iml
+
+# Local AI model weights (never commit large binaries)
+*.onnx
+*.gguf
+*.ort
+*.bin

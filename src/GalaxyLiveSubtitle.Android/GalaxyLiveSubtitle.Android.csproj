@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <SupportedOSPlatformVersion>29.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <ApplicationId>com.galaxylivesubtitle.app</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
+    <RootNamespace>GalaxyLiveSubtitle.Android</RootNamespace>
+    <AssemblyName>GalaxyLiveSubtitle.Android</AssemblyName>
+
+    <!-- Non-admin Windows user-local SDK fallback paths -->
+    <JavaSdkDirectory Condition="'$(JavaSdkDirectory)' == '' and Exists('$(LOCALAPPDATA)\Programs\jdk-21')">$(LOCALAPPDATA)\Programs\jdk-21</JavaSdkDirectory>
+    <AndroidSdkDirectory Condition="'$(AndroidSdkDirectory)' == '' and Exists('$(LOCALAPPDATA)\Android\Sdk')">$(LOCALAPPDATA)\Android\Sdk</AndroidSdkDirectory>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GalaxyLiveSubtitle.Core\GalaxyLiveSubtitle.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
+    <PackageReference Include="LLamaSharp" Version="0.30.0" />
+    <PackageReference Include="LLamaSharp.Backend.Cpu.Android" Version="0.30.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AndroidAsset Include="..\GalaxyLiveSubtitle.Core\Resources\default_models_manifest.json" Link="Assets\models_manifest.json" />
+  </ItemGroup>
+</Project>

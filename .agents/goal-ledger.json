@@ -1,0 +1,54 @@
+{
+  "version": 2,
+  "goal": "갤럭시 플래그십 전용 100% 온디바이스 실시간 동영상 번역 자막 오버레이 앱 (.NET 10 / C# 14 for Android + 플러그인 Hot-Swap 모델 매니저)",
+  "status": "active",
+  "verifyCommand": "dotnet test tests/GalaxyLiveSubtitle.Tests/GalaxyLiveSubtitle.Tests.csproj --nologo -v quiet",
+  "ownerSessionId": "bc57e4b5-2e39-48b1-99a5-025fb6c4c69d",
+  "createdAt": "2026-12-13T09:17:57.999Z",
+  "verifiedAt": null,
+  "slices": [
+    {
+      "id": "S1",
+      "title": "S1: SDK 환경 자동 구축(JDK 21, Android SDK 34/35, .NET 10 Android 워크로드) + ADR 확정 + 솔루션 스캐폴딩 및 Rider 연동",
+      "passes": false,
+      "commitSha": null,
+      "notes": null,
+      "passedAt": null
+    },
+    {
+      "id": "S2",
+      "title": "S2: ModelManagerService TDD (models_manifest.json 스키마/파서, SHA-256 스트리밍 원자적 다운로더, 디스크 용량/구버전 정리, Knox SAF 로컬 임포터, 스레드 세이프 엔진 Hot-Swap)",
+      "passes": false,
+      "commitSha": null,
+      "notes": null,
+      "passedAt": null
+    },
+    {
+      "id": "S3",
+      "title": "S3: AudioResampler & AudioCapture 파이프라인 TDD (48kHz Stereo -> 16kHz Mono Float32 안티앨리어싱 다운샘플링, Seek 불연속 감지기, System.Threading.Channels 백프레셔 프로듀서)",
+      "passes": false,
+      "commitSha": null,
+      "notes": null,
+      "passedAt": null
+    },
+    {
+      "id": "S4",
+      "title": "S4: SubtitleOrchestrator & 네이티브 추론 엔진 어댑터 TDD (Silero VAD 0.35s/4.5s 동적 청킹, SenseVoice 언어 태그 라우팅, LLamaSharp Vulkan/CPU 1~2문장 슬라이딩 윈도우 번역, 선표시/3.5s Fade-out, Seek 즉시 Flush)",
+      "passes": false,
+      "commitSha": null,
+      "notes": null,
+      "passedAt": null
+    },
+    {
+      "id": "S5",
+      "title": "S5: 갤럭시 Android 시스템 통합 & APK 전체 빌드 검증 (AudioCaptureForegroundService, 터치 패스스루/드래그 OverlayWindowManager, 모델 관리 SettingsActivity, SubtitleTileService 퀵 타일)",
+      "passes": false,
+      "commitSha": null,
+      "notes": null,
+      "passedAt": null
+    }
+  ],
+  "options": {
+    "outsideWriteInGoal": "allow"
+  }
+}
