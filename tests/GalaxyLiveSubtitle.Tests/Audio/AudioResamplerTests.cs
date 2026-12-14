@@ -275,4 +275,49 @@ public sealed class AudioResamplerTests
         Assert.Throws<ArgumentException>(() =>
             resampler.DownsamplePcm16To16kMono(new byte[3], 48_000, 2, new float[10])); // misaligned bytes
     }
+
+    [Theory]
+    [InlineData(1, 3)]
+    [InlineData(1, 21)]
+    [InlineData(1, 960)]
+    [InlineData(2, 3)]
+    [InlineData(2, 21)]
+    [InlineData(2, 960)]
+    [InlineData(4, 15)]
+    public void DownsamplePcm16Simd_MatchesExactScalarReferenceAcrossVectorAndTailLengths(int channels, int sourceFrames)
+    {
+        var shorts = new short[sourceFrames * channels];
+        for (var i = 0; i < shorts.Length; i++)
+        {
+            shorts[i] = (short)(Math.Sin(0.13 * i) * 30_000);
+        }
+
+        // Scalar reference: convert to mono float then apply 3-tap FIR [0.25, 0.5, 0.25]
+        var monoRef = new float[sourceFrames];
+        for (var f = 0; f < sourceFrames; f++)
+        {
+            var sum = 0.0f;
+            for (var c = 0; c < channels; c++)
+            {
+                sum += shorts[(f * channels) + c] / 32_768.0f;
+            }
+
+            monoRef[f] = sum / channels;
+        }
+
+        var expected = new float[sourceFrames / 3];
+        for (var k = 0; k < expected.Length; k++)
+        {
+            expected[k] = Math.Clamp((0.25f * monoRef[k * 3]) + (0.5f * monoRef[(k * 3) + 1]) + (0.25f * monoRef[(k * 3) + 2]), -1.0f, 1.0f);
+        }
+
+        var resampler = new AudioResampler();
+        var actual = resampler.ResamplePcm16To16kMono(shorts, 48_000, channels);
+
+        Assert.Equal(expected.Length, actual.Length);
+        for (var i = 0; i < expected.Length; i++)
+        {
+            Assert.Equal(expected[i], actual[i], precision: 5);
+        }
+    }
 }

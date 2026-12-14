@@ -482,6 +482,198 @@ public sealed class SubtitleOrchestratorTests
         Assert.Equal(SubtitleStage.FadedOut, sink.Events[1].Stage);
     }
 
+    [Fact]
+    public async Task RepeatedShortForeignPhrase_HitsLruCacheImmediately_SkippingPreviewAndTranslationEngine()
+    {
+        var sink = new RecordingSink();
+        var time = new FakeTimeProvider();
+        using var vad = new AmplitudeVadEngine();
+
+        var sttCalls = 0;
+        using var stt = new FakeSttEngine((_, _) =>
+        {
+            var n = Interlocked.Increment(ref sttCalls);
+            return Task.FromResult(n == 1
+                ? new SttTranscriptionResult("<|en|><|Speech|>Wait!", null)
+                : new SttTranscriptionResult("<|en|><|Speech|>wait...", null));
+        });
+
+        using var mt = new FakeTranslationEngine((_, _) => Task.FromResult("잠깐만요!"));
+
+        using var orchestrator = new SubtitleOrchestrator(
+            sink,
+            vadProvider: () => vad,
+            sttProvider: () => stt,
+            translationProvider: () => mt,
+            timeProvider: time);
+
+        var channel = Channel.CreateUnbounded<AudioFramePacket>();
+        await channel.Writer.WriteAsync(CreateSpeechPacket(6_400, 0));
+        await channel.Writer.WriteAsync(CreateSilencePacket(6_400, 400));
+        await channel.Writer.WriteAsync(CreateSpeechPacket(6_400, 1_000));
+        await channel.Writer.WriteAsync(CreateSilencePacket(6_400, 1_400));
+        channel.Writer.Complete();
+
+        await orchestrator.RunAsync(channel.Reader);
+
+        // Utterance 1: PreviewOriginal -> Translated (cache miss)
+        // Utterance 2: Translated directly (cache hit, NO PreviewOriginal!)
+        Assert.Equal(1, mt.CallCount);
+        Assert.Equal(1, orchestrator.TranslationCache.Hits);
+        Assert.Equal(3, sink.Events.Count);
+        Assert.Equal(SubtitleStage.PreviewOriginal, sink.Events[0].Stage);
+        Assert.Equal(SubtitleStage.Translated, sink.Events[1].Stage);
+        Assert.Equal(SubtitleStage.Translated, sink.Events[2].Stage);
+        Assert.Equal("wait...", sink.Events[2].PreviewSourceText);
+        Assert.Equal("잠깐만요!", sink.Events[2].PrimaryKoreanText);
+        Assert.False(sink.Events[2].IsTranslating);
+    }
+
+    [Fact]
+    public async Task StreamingTranslationEngine_EmitsThrottledIncrementalUpdates_ThenFinalTranslatedAndFadeOut()
+    {
+        var sink = new RecordingSink();
+        var time = new FakeTimeProvider();
+        using var vad = new AmplitudeVadEngine();
+        using var stt = new FakeSttEngine((_, _) =>
+            Task.FromResult(new SttTranscriptionResult("<|en|><|Speech|>Good morning everyone!", null)));
+
+        using var streamingMt = new FakeStreamingTranslationEngine((prefix, userTurn, ct) =>
+        {
+            Assert.Contains("<|im_start|>system", prefix);
+            Assert.Contains("Good morning everyone!", userTurn);
+            return ProduceTokensAsync(ct);
+
+            async IAsyncEnumerable<string> ProduceTokensAsync(
+                [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken tokenCt)
+            {
+                await Task.Yield();
+                tokenCt.ThrowIfCancellationRequested();
+                yield return "좋은 ";            // t=0ms -> immediate first token!
+
+                time.Advance(TimeSpan.FromMilliseconds(10));
+                await Task.Yield();
+                yield return "아침";             // t=10ms -> throttled (< 35ms)
+
+                time.Advance(TimeSpan.FromMilliseconds(30));
+                await Task.Yield();
+                yield return "입니다, ";         // t=40ms -> emitted!
+
+                time.Advance(TimeSpan.FromMilliseconds(40));
+                await Task.Yield();
+                yield return "여러분!";          // t=80ms -> emitted!
+            }
+        });
+
+        using var orchestrator = new SubtitleOrchestrator(
+            sink,
+            vadProvider: () => vad,
+            sttProvider: () => stt,
+            translationProvider: () => streamingMt,
+            timeProvider: time);
+
+        var channel = Channel.CreateUnbounded<AudioFramePacket>();
+        await channel.Writer.WriteAsync(CreateSpeechPacket(6_400, 0));
+        await channel.Writer.WriteAsync(CreateSilencePacket(6_400, 400));
+        channel.Writer.Complete();
+
+        await orchestrator.RunAsync(channel.Reader);
+
+        Assert.Equal(SubtitleStage.PreviewOriginal, sink.Events[0].Stage);
+        var streamingEvents = sink.Events.Where(e => e.Stage == SubtitleStage.StreamingTranslation).ToArray();
+        Assert.Equal(3, streamingEvents.Length); // 1st immediate, 2nd throttled, 3rd & 4th emitted
+        Assert.Equal("좋은", streamingEvents[0].PrimaryKoreanText);
+        Assert.True(streamingEvents[0].IsTranslating);
+        Assert.Equal("좋은 아침입니다,", streamingEvents[1].PrimaryKoreanText);
+        Assert.Equal("좋은 아침입니다, 여러분!", streamingEvents[2].PrimaryKoreanText);
+
+        var finalEvent = sink.Events[^1];
+        Assert.Equal(SubtitleStage.Translated, finalEvent.Stage);
+        Assert.Equal("좋은 아침입니다, 여러분!", finalEvent.PrimaryKoreanText);
+        Assert.False(finalEvent.IsTranslating);
+
+        time.Advance(TimeSpan.FromMilliseconds(3_500));
+        Assert.Equal(SubtitleStage.FadedOut, sink.Events[^1].Stage);
+    }
+
+    [Fact]
+    public async Task NotifySeekDuringStreamingTranslation_CancelsStreamImmediately_WithoutStaleTokens()
+    {
+        var sink = new RecordingSink();
+        var time = new FakeTimeProvider();
+        using var vad = new AmplitudeVadEngine();
+        using var stt = new FakeSttEngine((_, _) =>
+            Task.FromResult(new SttTranscriptionResult("<|ja|><|Speech|>ストリーミング中のシーク", null)));
+
+        var firstTokenEmitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var streamCancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var streamingMt = new FakeStreamingTranslationEngine((_, _, ct) =>
+        {
+            return ProduceTokensAsync(ct);
+
+            async IAsyncEnumerable<string> ProduceTokensAsync(
+                [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken tokenCt)
+            {
+                yield return "스트리밍 ";
+                firstTokenEmitted.TrySetResult();
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(10), tokenCt);
+                }
+                catch (OperationCanceledException)
+                {
+                    streamCancelled.TrySetResult(true);
+                    throw;
+                }
+
+                yield return "절대 보이면 안 되는 토큰";
+            }
+        });
+
+        using var orchestrator = new SubtitleOrchestrator(
+            sink,
+            vadProvider: () => vad,
+            sttProvider: () => stt,
+            translationProvider: () => streamingMt,
+            timeProvider: time);
+
+        var channel = Channel.CreateUnbounded<AudioFramePacket>();
+        var runTask = orchestrator.RunAsync(channel.Reader);
+
+        await channel.Writer.WriteAsync(CreateSpeechPacket(6_400, 0));
+        await channel.Writer.WriteAsync(CreateSilencePacket(6_400, 400));
+
+        await firstTokenEmitted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        orchestrator.NotifySeek();
+
+        Assert.True(await streamCancelled.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+        channel.Writer.Complete();
+        await runTask;
+
+        Assert.Equal(SubtitleStage.Cleared, sink.Events[^1].Stage);
+        Assert.DoesNotContain(sink.Events, e => e.Stage == SubtitleStage.Translated);
+        Assert.DoesNotContain(sink.Events, e => e.PrimaryKoreanText?.Contains("절대") == true);
+    }
+
+    private sealed class FakeStreamingTranslationEngine(
+        Func<string, string, CancellationToken, IAsyncEnumerable<string>> streamFactory,
+        string modelId = "fake-streaming-mt") : IStreamingTranslationEngine
+    {
+        public string ModelId => modelId;
+
+        public Task<string> TranslateAsync(string prompt, CancellationToken ct = default)
+            => throw new NotSupportedException("Streaming path should be used.");
+
+        public IAsyncEnumerable<string> TranslateStreamingAsync(
+            string systemPrefix,
+            string userTurnPrompt,
+            CancellationToken ct = default)
+            => streamFactory(systemPrefix, userTurnPrompt, ct);
+
+        public void Dispose() { }
+    }
+
     private sealed class RecordingSink : ISubtitleDisplaySink
     {
         private readonly Lock _lock = new();

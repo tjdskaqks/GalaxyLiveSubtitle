@@ -1,19 +1,23 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using GalaxyLiveSubtitle.Core.Abstractions;
 using LLama;
+using LLama.Batched;
 using LLama.Common;
+using LLama.Native;
 using LLama.Sampling;
 
 namespace GalaxyLiveSubtitle.Core.Engines;
 
 public sealed record LlamaTranslationOptions(
-    uint ContextSize = 1024,
+    uint ContextSize = 512,
     int Threads = 4,
-    int MaxTokens = 160,
+    int MaxTokens = 96,
     float Temperature = 0.15f,
     float TopP = 0.9f,
     IReadOnlyList<string>? AntiPrompts = null,
-    string? CustomVulkanLibraryPath = null)
+    string? CustomVulkanLibraryPath = null,
+    bool UseGreedySampling = true)
 {
     public static readonly IReadOnlyList<string> DefaultAntiPrompts =
     [
@@ -30,17 +34,168 @@ public sealed record LlamaModelLoadSpec(
     int Threads);
 
 /// <summary>
-/// 100% on-device GGUF translation engine powered by LLamaSharp 0.30.0.
-/// Uses <see cref="StatelessExecutor"/> per request so short-lived KV state is released immediately
-/// after each subtitle line, physically preventing multi-hour KV-cache memory leaks on mobile RAM.
+/// Pure managed helper that splits ChatML prompts into an invariant system prefix (pinned once in KV cache)
+/// and a per-utterance user turn suffix (forked via zero-copy <see cref="Conversation.Fork"/>).
 /// </summary>
-public sealed class LlamaSharpTranslationEngine : ITranslationEngine
+public static class LlamaPromptSplitter
+{
+    private const string UserTurnMarker = "<|im_start|>user";
+    private const string ContextHeaderMarker = "Recent subtitle context:";
+    private const string ImEndMarker = "<|im_end|>";
+
+    public static (string SystemPrefix, string UserTurnPrompt) SplitSystemPrefixAndUserTurn(string fullPrompt)
+    {
+        if (string.IsNullOrEmpty(fullPrompt))
+        {
+            return (string.Empty, string.Empty);
+        }
+
+        var userIdx = fullPrompt.IndexOf(UserTurnMarker, StringComparison.Ordinal);
+        if (userIdx <= 0)
+        {
+            return (string.Empty, fullPrompt);
+        }
+
+        // If sliding-window context sits inside the system block before <|im_start|>user,
+        // split before the context header so the static instruction prefix stays 100% invariant across turns.
+        var contextIdx = fullPrompt.IndexOf(ContextHeaderMarker, 0, userIdx, StringComparison.Ordinal);
+        if (contextIdx > 0)
+        {
+            return (fullPrompt[..contextIdx], fullPrompt[contextIdx..]);
+        }
+
+        // Align turn 1 (empty context) with turn 2+ by splitting right before the closing <|im_end|>
+        // preceding <|im_start|>user so both turns share the exact same KV-cached prefix bytes.
+        var imEndIdx = fullPrompt.LastIndexOf(ImEndMarker, userIdx, StringComparison.Ordinal);
+        if (imEndIdx > 0)
+        {
+            var betweenStart = imEndIdx + ImEndMarker.Length;
+            if (fullPrompt.AsSpan(betweenStart, userIdx - betweenStart).IsWhiteSpace())
+            {
+                return (fullPrompt[..imEndIdx], fullPrompt[imEndIdx..]);
+            }
+        }
+
+        return (fullPrompt[..userIdx], fullPrompt[userIdx..]);
+    }
+}
+
+/// <summary>
+/// Pure managed streaming anti-prompt filter that flushes valid UTF-8 chunks immediately with zero latency
+/// holdback unless the trailing suffix partially matches a configured stop sequence.
+/// </summary>
+public sealed class StreamingAntiPromptFilter
+{
+    private readonly IReadOnlyList<string> _antiPrompts;
+    private readonly StringBuilder _pending = new(64);
+
+    public StreamingAntiPromptFilter(IReadOnlyList<string>? antiPrompts)
+    {
+        _antiPrompts = antiPrompts is { Count: > 0 }
+            ? antiPrompts
+            : LlamaTranslationOptions.DefaultAntiPrompts;
+    }
+
+    public string Append(string text, out bool stopped)
+    {
+        stopped = false;
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        _pending.Append(text);
+        var current = _pending.ToString();
+
+        var earliestStop = -1;
+        foreach (var stop in _antiPrompts)
+        {
+            if (string.IsNullOrEmpty(stop))
+            {
+                continue;
+            }
+
+            var idx = current.IndexOf(stop, StringComparison.Ordinal);
+            if (idx >= 0 && (earliestStop < 0 || idx < earliestStop))
+            {
+                earliestStop = idx;
+            }
+        }
+
+        if (earliestStop >= 0)
+        {
+            stopped = true;
+            _pending.Clear();
+            return earliestStop == 0 ? string.Empty : current[..earliestStop];
+        }
+
+        var holdback = ComputePotentialSuffixHoldback(current);
+        var flushLen = current.Length - holdback;
+        if (flushLen <= 0)
+        {
+            return string.Empty;
+        }
+
+        _pending.Remove(0, flushLen);
+        return current[..flushLen];
+    }
+
+    public string FlushRemaining()
+    {
+        if (_pending.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var remaining = _pending.ToString();
+        _pending.Clear();
+        return LlamaSharpTranslationEngine.SanitizeTranslationOutput(remaining, _antiPrompts);
+    }
+
+    private int ComputePotentialSuffixHoldback(string current)
+    {
+        var maxHoldback = 0;
+        var span = current.AsSpan();
+
+        foreach (var stop in _antiPrompts)
+        {
+            if (string.IsNullOrEmpty(stop) || stop.Length <= 1)
+            {
+                continue;
+            }
+
+            var maxPossible = Math.Min(span.Length, stop.Length - 1);
+            for (var len = maxPossible; len > maxHoldback; len--)
+            {
+                if (span[^len..].SequenceEqual(stop.AsSpan(0, len)))
+                {
+                    maxHoldback = len;
+                    break;
+                }
+            }
+        }
+
+        return maxHoldback;
+    }
+}
+
+/// <summary>
+/// 100% on-device GGUF translation engine powered by LLamaSharp 0.30.0 <see cref="BatchedExecutor"/>.
+/// Pins the invariant system prompt once in KV cache and uses zero-copy <see cref="Conversation.Fork"/>
+/// per utterance with <see cref="GreedySamplingPipeline"/> and <see cref="StreamingTokenDecoder"/> for
+/// UTF-8-safe Hangul token streaming and deterministic KV slot reclamation.
+/// </summary>
+public sealed class LlamaSharpTranslationEngine : IStreamingTranslationEngine
 {
     private readonly SemaphoreSlim _inferenceLock = new(1, 1);
     private readonly ModelParams _modelParams;
     private readonly LlamaTranslationOptions _options;
     private readonly IReadOnlyList<string> _antiPrompts;
+
     private LLamaWeights? _weights;
+    private BatchedExecutor? _executor;
+    private Conversation? _basePrefixConversation;
+    private string? _cachedSystemPrefix;
     private int _disposed;
 
     public LlamaSharpTranslationEngine(
@@ -82,6 +237,7 @@ public sealed class LlamaSharpTranslationEngine : ITranslationEngine
             EffectiveGpuLayerCount = 0;
         }
 
+        _executor = new BatchedExecutor(_weights, _modelParams);
         ModelId = modelId;
     }
 
@@ -136,11 +292,7 @@ public sealed class LlamaSharpTranslationEngine : ITranslationEngine
         {
             MaxTokens = opts.MaxTokens,
             AntiPrompts = antiPrompts,
-            SamplingPipeline = new DefaultSamplingPipeline
-            {
-                Temperature = opts.Temperature,
-                TopP = opts.TopP
-            }
+            SamplingPipeline = BuildSamplingPipeline(opts)
         };
     }
 
@@ -175,28 +327,96 @@ public sealed class LlamaSharpTranslationEngine : ITranslationEngine
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         ct.ThrowIfCancellationRequested();
 
+        var (systemPrefix, userTurnPrompt) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(prompt);
+        var sb = new StringBuilder(128);
+
+        await foreach (var chunk in TranslateStreamingAsync(systemPrefix, userTurnPrompt, ct).ConfigureAwait(false))
+        {
+            sb.Append(chunk);
+        }
+
+        return SanitizeTranslationOutput(sb.ToString(), _antiPrompts);
+    }
+
+    public async IAsyncEnumerable<string> TranslateStreamingAsync(
+        string systemPrefix,
+        string userTurnPrompt,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(userTurnPrompt);
+        ct.ThrowIfCancellationRequested();
+
         await _inferenceLock.WaitAsync(ct).ConfigureAwait(false);
+        Conversation? turn = null;
         try
         {
-            ObjectDisposedException.ThrowIf(_weights is null || Volatile.Read(ref _disposed) != 0, this);
+            ObjectDisposedException.ThrowIf(
+                _weights is null || _executor is null || Volatile.Read(ref _disposed) != 0,
+                this);
 
-            var executor = new StatelessExecutor(_weights, _modelParams)
+            if (!string.IsNullOrEmpty(systemPrefix))
             {
-                ApplyTemplate = false
-            };
-
-            var inferenceParams = BuildInferenceParams(_options);
-            var sb = new StringBuilder(128);
-
-            await foreach (var token in executor.InferAsync(prompt, inferenceParams, ct).ConfigureAwait(false))
+                await EnsurePinnedPrefixAsync(systemPrefix, ct).ConfigureAwait(false);
+                turn = _basePrefixConversation!.Fork();
+                turn.Prompt(userTurnPrompt, addBos: false, special: true);
+            }
+            else
             {
-                sb.Append(token);
+                turn = _executor.Create();
+                turn.Prompt(userTurnPrompt, addBos: true, special: true);
             }
 
-            return SanitizeTranslationOutput(sb.ToString(), _antiPrompts);
+            using var sampler = BuildSamplingPipeline(_options);
+            var decoder = new StreamingTokenDecoder(_executor.Context);
+            var filter = new StreamingAntiPromptFilter(_antiPrompts);
+            var vocab = _weights.Vocab;
+
+            for (var i = 0; i < _options.MaxTokens; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var decodeResult = await _executor.Infer(ct).ConfigureAwait(false);
+                if (decodeResult == DecodeResult.NoKvSlot || decodeResult != DecodeResult.Ok)
+                {
+                    break;
+                }
+
+                var token = turn.Sample(sampler);
+                if (token.IsEndOfGeneration(vocab))
+                {
+                    break;
+                }
+
+                decoder.Add(token);
+                var decodedPiece = decoder.Read();
+                if (!string.IsNullOrEmpty(decodedPiece))
+                {
+                    var safeChunk = filter.Append(decodedPiece, out var stopped);
+                    if (!string.IsNullOrEmpty(safeChunk))
+                    {
+                        yield return safeChunk;
+                    }
+
+                    if (stopped)
+                    {
+                        break;
+                    }
+                }
+
+                turn.Prompt(token);
+            }
+
+            var remaining = filter.FlushRemaining();
+            if (!string.IsNullOrEmpty(remaining))
+            {
+                yield return remaining;
+            }
         }
         finally
         {
+            // Immediately release child sequence KV slots on completion, cancellation, or error (0% leak).
+            turn?.Dispose();
             _inferenceLock.Release();
         }
     }
@@ -211,6 +431,13 @@ public sealed class LlamaSharpTranslationEngine : ITranslationEngine
         _inferenceLock.Wait();
         try
         {
+            _basePrefixConversation?.Dispose();
+            _basePrefixConversation = null;
+            _cachedSystemPrefix = null;
+
+            _executor?.Dispose();
+            _executor = null;
+
             _weights?.Dispose();
             _weights = null;
         }
@@ -220,4 +447,46 @@ public sealed class LlamaSharpTranslationEngine : ITranslationEngine
             _inferenceLock.Dispose();
         }
     }
+
+    private async Task EnsurePinnedPrefixAsync(string systemPrefix, CancellationToken ct)
+    {
+        if (_basePrefixConversation is { IsDisposed: false } &&
+            string.Equals(_cachedSystemPrefix, systemPrefix, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _basePrefixConversation?.Dispose();
+        _basePrefixConversation = null;
+        _cachedSystemPrefix = null;
+
+        var prefixConv = _executor!.Create();
+        try
+        {
+            prefixConv.Prompt(systemPrefix, addBos: true, special: true);
+            var decodeResult = await _executor.Infer(ct).ConfigureAwait(false);
+            if (decodeResult != DecodeResult.Ok)
+            {
+                throw new InvalidOperationException(
+                    $"Failed to prefill pinned system KV prefix (DecodeResult={decodeResult}).");
+            }
+
+            _basePrefixConversation = prefixConv;
+            _cachedSystemPrefix = systemPrefix;
+        }
+        catch
+        {
+            prefixConv.Dispose();
+            throw;
+        }
+    }
+
+    private static ISamplingPipeline BuildSamplingPipeline(LlamaTranslationOptions opts)
+        => opts.UseGreedySampling
+            ? new GreedySamplingPipeline()
+            : new DefaultSamplingPipeline
+            {
+                Temperature = opts.Temperature,
+                TopP = opts.TopP
+            };
 }

@@ -25,6 +25,14 @@ public interface ITranslationEngine : IDisposable
     Task<string> TranslateAsync(string prompt, CancellationToken ct = default);
 }
 
+public interface IStreamingTranslationEngine : ITranslationEngine
+{
+    IAsyncEnumerable<string> TranslateStreamingAsync(
+        string systemPrefix,
+        string userTurnPrompt,
+        CancellationToken ct = default);
+}
+
 public interface IEngineFactory
 {
     Task<IVadEngine> CreateVadEngineAsync(InstalledModelRecord model, ModelDescriptor descriptor, CancellationToken ct = default);

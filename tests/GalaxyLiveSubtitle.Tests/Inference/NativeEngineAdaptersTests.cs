@@ -20,7 +20,7 @@ public sealed class NativeEngineAdaptersTests
         Assert.Equal(4.5f, config.SileroVad.MaxSpeechDuration, precision: 3);
         Assert.Equal(512, config.SileroVad.WindowSize);
         Assert.Equal(16_000, config.SampleRate);
-        Assert.Equal(2, config.NumThreads);
+        Assert.Equal(1, config.NumThreads);
         Assert.Equal("cpu", config.Provider);
     }
 
@@ -37,19 +37,19 @@ public sealed class NativeEngineAdaptersTests
         Assert.Equal("/models/model.int8.onnx", config.ModelConfig.SenseVoice.Model);
         Assert.Equal("auto", config.ModelConfig.SenseVoice.Language);
         Assert.Equal(1, config.ModelConfig.SenseVoice.UseInverseTextNormalization);
-        Assert.Equal(4, config.ModelConfig.NumThreads);
+        Assert.Equal(2, config.ModelConfig.NumThreads);
         Assert.Equal("cpu", config.ModelConfig.Provider);
     }
 
     [Fact]
-    public void LlamaSharpTranslationEngine_BuildModelLoadSpecAndInferenceParams_ConfiguresStatelessLowMemoryDefaults()
+    public void LlamaSharpTranslationEngine_BuildModelLoadSpecAndInferenceParams_ConfiguresLowLatencyKvPrefixDefaults()
     {
         var loadSpec = LlamaSharpTranslationEngine.BuildModelLoadSpec(
             modelPath: "/models/hy-mt1.5-1.8b-q4_k_m.gguf",
             effectiveGpuLayerCount: 28);
 
         Assert.Equal("/models/hy-mt1.5-1.8b-q4_k_m.gguf", loadSpec.ModelPath);
-        Assert.Equal(1024u, loadSpec.ContextSize);
+        Assert.Equal(512u, loadSpec.ContextSize);
         Assert.Equal(28, loadSpec.GpuLayerCount);
         Assert.Equal(4, loadSpec.Threads);
 
@@ -60,19 +60,76 @@ public sealed class NativeEngineAdaptersTests
         Assert.Equal(0, clampedSpec.GpuLayerCount);
 
         var inferenceParams = LlamaSharpTranslationEngine.BuildInferenceParams();
-        Assert.Equal(160, inferenceParams.MaxTokens);
+        Assert.Equal(96, inferenceParams.MaxTokens);
         Assert.Contains("<|im_end|>", inferenceParams.AntiPrompts);
         Assert.Contains("\n\n", inferenceParams.AntiPrompts);
         Assert.Contains("<|endoftext|>", inferenceParams.AntiPrompts);
 
-        var sampling = Assert.IsType<LLama.Sampling.DefaultSamplingPipeline>(inferenceParams.SamplingPipeline);
-        Assert.Equal(0.15f, sampling.Temperature, precision: 3);
-        Assert.Equal(0.9f, sampling.TopP, precision: 3);
+        Assert.IsType<LLama.Sampling.GreedySamplingPipeline>(inferenceParams.SamplingPipeline);
 
         var cleaned = LlamaSharpTranslationEngine.SanitizeTranslationOutput(
             "  안녕하세요, 여러분!<|im_end|>  ",
             inferenceParams.AntiPrompts);
         Assert.Equal("안녕하세요, 여러분!", cleaned);
+    }
+
+    [Fact]
+    public void LlamaPromptSplitter_SplitsChatMlPromptsIntoStableSystemPrefixAndUserTurn()
+    {
+        var context = new SlidingWindowTranslationContext(maxSentences: 2);
+        var turn1Prompt = context.BuildPrompt(
+            SlidingWindowTranslationContext.DefaultPromptTemplate,
+            DetectedLanguage.En,
+            "Hello everyone!");
+
+        context.Add("Hello everyone!", "여러분 안녕하세요!");
+        var turn2Prompt = context.BuildPrompt(
+            SlidingWindowTranslationContext.DefaultPromptTemplate,
+            DetectedLanguage.En,
+            "Welcome back!");
+
+        var (prefix1, user1) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(turn1Prompt);
+        var (prefix2, user2) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(turn2Prompt);
+
+        // Lossless concatenation
+        Assert.Equal(turn1Prompt, prefix1 + user1);
+        Assert.Equal(turn2Prompt, prefix2 + user2);
+
+        // System prefix stays 100% invariant across turns (enabling KV-cache Fork() reuse!)
+        Assert.NotEmpty(prefix1);
+        Assert.Equal(prefix1, prefix2);
+        Assert.Contains("<|im_start|>system", prefix1);
+        Assert.DoesNotContain("Hello everyone!", prefix1);
+        Assert.Contains("Hello everyone!", user1);
+        Assert.Contains("Recent subtitle context:", user2);
+        Assert.Contains("Welcome back!", user2);
+
+        // Plain non-ChatML fallback returns empty prefix + full prompt
+        var (plainPrefix, plainTurn) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn("Translate: Hello");
+        Assert.Equal(string.Empty, plainPrefix);
+        Assert.Equal("Translate: Hello", plainTurn);
+    }
+
+    [Fact]
+    public void StreamingAntiPromptFilter_EmitsValidChunksImmediately_AndStopsCleanlyOnSplitAntiPrompt()
+    {
+        var filter = new StreamingAntiPromptFilter(LlamaTranslationOptions.DefaultAntiPrompts);
+
+        // Normal Hangul chunk without anti-prompt prefix flushes immediately with zero holdback
+        var emitted1 = filter.Append("안녕", out var stopped1);
+        Assert.False(stopped1);
+        Assert.Equal("안녕", emitted1);
+
+        // Partial anti-prompt '<|im' is held back so raw special tokens never flash on overlay
+        var emitted2 = filter.Append("하세요<|im", out var stopped2);
+        Assert.False(stopped2);
+        Assert.Equal("하세요", emitted2);
+
+        // Completion of '<|im_end|>' stops cleanly without leaking any control token text
+        var emitted3 = filter.Append("_end|>trailing", out var stopped3);
+        Assert.True(stopped3);
+        Assert.Equal(string.Empty, emitted3);
+        Assert.Equal(string.Empty, filter.FlushRemaining());
     }
 
     [Fact]

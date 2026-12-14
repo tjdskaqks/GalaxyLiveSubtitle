@@ -213,6 +213,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
                     break;
 
                 case SubtitleStage.FinalKorean:
+                case SubtitleStage.StreamingTranslation:
                 case SubtitleStage.Translated:
                     _rootContainer.Animate()?.Cancel();
                     _rootContainer.Alpha = 1f;

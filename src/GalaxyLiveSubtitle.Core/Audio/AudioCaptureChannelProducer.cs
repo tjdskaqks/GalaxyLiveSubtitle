@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 
 namespace GalaxyLiveSubtitle.Core.Audio;
@@ -76,6 +77,11 @@ public sealed class AudioCaptureChannelProducer : IDisposable
             throw new ArgumentException(
                 $"PCM16 byte buffer length ({pcm16Bytes.Length}) must be a multiple of frame size ({bytesPerFrame} bytes).",
                 nameof(pcm16Bytes));
+        }
+
+        if (BitConverter.IsLittleEndian)
+        {
+            return PublishPcm16Frame(MemoryMarshal.Cast<byte, short>(pcm16Bytes), timestampMs);
         }
 
         var sourceFrames = pcm16Bytes.Length / bytesPerFrame;

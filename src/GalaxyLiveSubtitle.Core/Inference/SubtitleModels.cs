@@ -4,6 +4,7 @@ public enum SubtitleStage
 {
     Cleared = 0,
     PreviewOriginal,
+    StreamingTranslation,
     FinalKorean,
     Translated,
     FadedOut
@@ -26,7 +27,11 @@ public sealed record SubtitleOrchestratorOptions(
     VadChunkingOptions? VadOptions = null,
     TimeSpan? FadeOutDuration = null,
     int ContextWindowSentences = 2,
-    string? DefaultPromptTemplate = null)
+    string? DefaultPromptTemplate = null,
+    int TranslationCacheCapacity = TranslationLruCache.DefaultCapacity,
+    int MaxCachedPhraseLength = 48,
+    TimeSpan? StreamingThrottleInterval = null)
 {
     public static readonly TimeSpan DefaultFadeOutDuration = TimeSpan.FromMilliseconds(3_500);
+    public static readonly TimeSpan DefaultStreamingThrottleInterval = TimeSpan.FromMilliseconds(35);
 }

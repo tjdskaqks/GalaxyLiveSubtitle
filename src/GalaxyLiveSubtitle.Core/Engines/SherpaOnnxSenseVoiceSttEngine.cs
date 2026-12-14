@@ -9,7 +9,7 @@ public sealed record SherpaOnnxSenseVoiceOptions(
     int FeatureDim = 80,
     string Language = "auto",
     bool UseInverseTextNormalization = true,
-    int NumThreads = 4,
+    int NumThreads = 2,
     string Provider = "cpu");
 
 public sealed class SherpaOnnxSenseVoiceSttEngine : ISttEngine

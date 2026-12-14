@@ -1,6 +1,8 @@
+using System.Text;
 using System.Threading.Channels;
 using GalaxyLiveSubtitle.Core.Abstractions;
 using GalaxyLiveSubtitle.Core.Audio;
+using GalaxyLiveSubtitle.Core.Engines;
 using GalaxyLiveSubtitle.Core.Services;
 
 namespace GalaxyLiveSubtitle.Core.Inference;
@@ -10,6 +12,9 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
     private readonly ISubtitleDisplaySink _sink;
     private readonly DynamicVadChunker _chunker;
     private readonly SlidingWindowTranslationContext _translationContext;
+    private readonly TranslationLruCache? _translationCache;
+    private readonly int _maxCachedPhraseLength;
+    private readonly TimeSpan _streamingThrottleInterval;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _fadeOutDuration;
     private readonly string _defaultPromptTemplate;
@@ -23,6 +28,7 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
     private Func<ISttEngine?>? _sttProvider;
     private Func<ITranslationEngine?>? _translationProvider;
     private Func<string?>? _promptTemplateProvider;
+    private string? _lastTranslationModelId;
 
     private TaskCompletionSource _resumeSignal = CreateCompletedTcs();
     private volatile bool _isPaused;
@@ -53,6 +59,15 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             throw new ArgumentOutOfRangeException(nameof(options), fadeDuration, "FadeOutDuration must be positive.");
         }
 
+        var streamingThrottle = opts.StreamingThrottleInterval ?? SubtitleOrchestratorOptions.DefaultStreamingThrottleInterval;
+        if (streamingThrottle < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), streamingThrottle, "StreamingThrottleInterval must be non-negative.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(opts.TranslationCacheCapacity);
+        ArgumentOutOfRangeException.ThrowIfNegative(opts.MaxCachedPhraseLength);
+
         _sink = sink;
         _vadProvider = vadProvider;
         _sttProvider = sttProvider;
@@ -60,12 +75,20 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         _promptTemplateProvider = promptTemplateProvider;
         _chunker = new DynamicVadChunker(opts.VadOptions);
         _translationContext = new SlidingWindowTranslationContext(opts.ContextWindowSentences);
+        _translationCache = opts.TranslationCacheCapacity > 0
+            ? new TranslationLruCache(opts.TranslationCacheCapacity)
+            : null;
+        _maxCachedPhraseLength = opts.MaxCachedPhraseLength;
+        _streamingThrottleInterval = streamingThrottle;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _fadeOutDuration = fadeDuration;
         _defaultPromptTemplate = string.IsNullOrWhiteSpace(opts.DefaultPromptTemplate)
             ? SlidingWindowTranslationContext.DefaultPromptTemplate
             : opts.DefaultPromptTemplate;
     }
+
+    public TranslationLruCache TranslationCache =>
+        _translationCache ?? throw new InvalidOperationException("Translation cache is disabled (TranslationCacheCapacity == 0).");
 
     public void AttachCoordinator(
         EngineHotSwapCoordinator coordinator,
@@ -279,6 +302,45 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             return;
         }
 
+        var translationEngine = Volatile.Read(ref _translationProvider)?.Invoke();
+        var cacheEligible = false;
+
+        if (translationEngine is not null && _translationCache is not null)
+        {
+            var currentModelId = translationEngine.ModelId;
+            if (_lastTranslationModelId is not null &&
+                !string.Equals(_lastTranslationModelId, currentModelId, StringComparison.Ordinal))
+            {
+                _translationCache.Clear();
+            }
+
+            _lastTranslationModelId = currentModelId;
+            cacheEligible = _translationContext.Count == 0 || parsed.CleanText.Length <= _maxCachedPhraseLength;
+
+            if (cacheEligible && _translationCache.TryGet(parsed.Language, parsed.CleanText, out var cachedKorean))
+            {
+                CancelFadeOutTimer();
+                if (Volatile.Read(ref _seekEpoch) != epoch)
+                {
+                    return;
+                }
+
+                _translationContext.Add(parsed.CleanText, cachedKorean);
+
+                // Fast-path: 0ms instant translated subtitle bypassing PreviewOriginal and LLM decode
+                EmitAndScheduleFadeOut(
+                    new SubtitleState(
+                        UtteranceId: utteranceId,
+                        Stage: SubtitleStage.Translated,
+                        SourceLanguage: parsed.Language,
+                        PreviewSourceText: parsed.CleanText,
+                        PrimaryKoreanText: cachedKorean,
+                        IsTranslating: false),
+                    epoch);
+                return;
+            }
+        }
+
         // Stage 1: Immediate 0ms original-language preview BEFORE invoking MT engine
         CancelFadeOutTimer();
         if (Volatile.Read(ref _seekEpoch) != epoch)
@@ -294,7 +356,6 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             PrimaryKoreanText: null,
             IsTranslating: true));
 
-        var translationEngine = Volatile.Read(ref _translationProvider)?.Invoke();
         if (translationEngine is null)
         {
             ScheduleFadeOut(utteranceId, parsed.Language, epoch);
@@ -312,7 +373,23 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         string translatedRaw;
         try
         {
-            translatedRaw = await translationEngine.TranslateAsync(prompt, utteranceCt).ConfigureAwait(false);
+            if (translationEngine is IStreamingTranslationEngine streamingEngine)
+            {
+                var (systemPrefix, userTurnPrompt) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(prompt);
+                translatedRaw = await ConsumeStreamingTranslationAsync(
+                    streamingEngine,
+                    systemPrefix,
+                    userTurnPrompt,
+                    utteranceId,
+                    parsed.Language,
+                    parsed.CleanText,
+                    epoch,
+                    utteranceCt).ConfigureAwait(false);
+            }
+            else
+            {
+                translatedRaw = await translationEngine.TranslateAsync(prompt, utteranceCt).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (!runCt.IsCancellationRequested)
         {
@@ -331,9 +408,14 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             return;
         }
 
+        if (cacheEligible && _translationCache is not null)
+        {
+            _translationCache.Set(parsed.Language, parsed.CleanText, translatedKorean);
+        }
+
         _translationContext.Add(parsed.CleanText, translatedKorean);
 
-        // Stage 2: Replace preview immediately with translated Korean subtitle + 3.5s fade-out timer
+        // Stage 2: Finalize translated Korean subtitle + 3.5s fade-out timer
         EmitAndScheduleFadeOut(
             new SubtitleState(
                 UtteranceId: utteranceId,
@@ -343,6 +425,67 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
                 PrimaryKoreanText: translatedKorean,
                 IsTranslating: false),
             epoch);
+    }
+
+    private async Task<string> ConsumeStreamingTranslationAsync(
+        IStreamingTranslationEngine streamingEngine,
+        string systemPrefix,
+        string userTurnPrompt,
+        long utteranceId,
+        DetectedLanguage sourceLanguage,
+        string previewSourceText,
+        long expectedEpoch,
+        CancellationToken utteranceCt)
+    {
+        var sb = new StringBuilder(128);
+        var hasEmittedChunk = false;
+        long lastEmitTimestamp = 0;
+        string? lastEmittedText = null;
+
+        await foreach (var delta in streamingEngine
+            .TranslateStreamingAsync(systemPrefix, userTurnPrompt, utteranceCt)
+            .ConfigureAwait(false))
+        {
+            if (utteranceCt.IsCancellationRequested || Volatile.Read(ref _seekEpoch) != expectedEpoch)
+            {
+                return string.Empty;
+            }
+
+            if (string.IsNullOrEmpty(delta))
+            {
+                continue;
+            }
+
+            sb.Append(delta);
+            var partial = sb.ToString().Trim();
+            if (string.IsNullOrEmpty(partial) || string.Equals(partial, lastEmittedText, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var now = _timeProvider.GetTimestamp();
+            if (!hasEmittedChunk || _timeProvider.GetElapsedTime(lastEmitTimestamp, now) >= _streamingThrottleInterval)
+            {
+                if (Volatile.Read(ref _seekEpoch) != expectedEpoch || Volatile.Read(ref _disposed) != 0)
+                {
+                    return string.Empty;
+                }
+
+                _sink.OnSubtitleChanged(new SubtitleState(
+                    UtteranceId: utteranceId,
+                    Stage: SubtitleStage.StreamingTranslation,
+                    SourceLanguage: sourceLanguage,
+                    PreviewSourceText: previewSourceText,
+                    PrimaryKoreanText: partial,
+                    IsTranslating: true));
+
+                hasEmittedChunk = true;
+                lastEmitTimestamp = now;
+                lastEmittedText = partial;
+            }
+        }
+
+        return sb.ToString();
     }
 
     private void PerformSeekFlush()

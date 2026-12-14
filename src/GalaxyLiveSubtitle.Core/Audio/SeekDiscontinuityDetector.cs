@@ -1,3 +1,5 @@
+using System.Numerics.Tensors;
+
 namespace GalaxyLiveSubtitle.Core.Audio;
 
 public sealed record SeekDetectorOptions(
@@ -85,8 +87,7 @@ public sealed class SeekDiscontinuityDetector
             return false;
         }
 
-        var deltaMs = timestampMs - _lastTimestampMs;
-        if (deltaMs < 0 || deltaMs >= Options.TimestampGapThresholdMs)
+        if (IsTimestampDiscontinuity(timestampMs))
         {
             _lastTimestampMs = timestampMs;
             _consecutiveSilenceFrames = 0;
@@ -140,12 +141,6 @@ public sealed class SeekDiscontinuityDetector
             return 0.0f;
         }
 
-        var sumSquares = 0.0;
-        foreach (var s in samples)
-        {
-            sumSquares += s * (double)s;
-        }
-
-        return (float)Math.Sqrt(sumSquares / samples.Length);
+        return MathF.Sqrt(TensorPrimitives.SumOfSquares(samples) / samples.Length);
     }
 }

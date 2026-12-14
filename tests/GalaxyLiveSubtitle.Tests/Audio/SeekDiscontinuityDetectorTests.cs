@@ -138,4 +138,21 @@ public sealed class SeekDiscontinuityDetectorTests
         // After Reset, timestamp 100ms is treated as a fresh baseline, not a rewind
         Assert.False(detector.EvaluateFrame(speech, 100));
     }
+
+    [Theory]
+    [InlineData(0, 0.0f)]
+    [InlineData(1, 0.25f)]
+    [InlineData(7, 0.25f)]
+    [InlineData(320, 0.25f)]
+    public void ComputeRms_TensorPrimitivesMatchesExpectedExactValues(int length, float amplitude)
+    {
+        var samples = new float[length];
+        for (var i = 0; i < length; i++)
+        {
+            samples[i] = (i % 2 == 0) ? amplitude : -amplitude;
+        }
+
+        var rms = SeekDiscontinuityDetector.ComputeRms(samples);
+        Assert.Equal(amplitude, rms, precision: 5);
+    }
 }

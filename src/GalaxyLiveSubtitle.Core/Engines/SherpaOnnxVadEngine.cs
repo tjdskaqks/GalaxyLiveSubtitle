@@ -10,13 +10,14 @@ public sealed record SherpaOnnxVadOptions(
     float MaxSpeechDurationSeconds = 4.5f,
     int WindowSize = 512,
     int SampleRate = 16_000,
-    int NumThreads = 2,
+    int NumThreads = 1,
     string Provider = "cpu",
     float BufferSizeInSeconds = 30f);
 
 public sealed class SherpaOnnxVadEngine : IVadEngine
 {
     private readonly Lock _lock = new();
+    private readonly float[] _vadWindow;
     private VoiceActivityDetector? _detector;
     private int _disposed;
 
@@ -34,6 +35,7 @@ public sealed class SherpaOnnxVadEngine : IVadEngine
         var config = BuildConfig(modelPath, opts);
 
         ModelId = modelId;
+        _vadWindow = new float[Math.Max(1, opts.WindowSize)];
         _detector = new VoiceActivityDetector(config, opts.BufferSizeInSeconds);
     }
 
@@ -69,13 +71,36 @@ public sealed class SherpaOnnxVadEngine : IVadEngine
             return false;
         }
 
-        var frame = samples16kMono.ToArray();
-
         lock (_lock)
         {
             ObjectDisposedException.ThrowIf(_detector is null, this);
 
-            _detector.AcceptWaveform(frame);
+            if (samples16kMono.Length == _vadWindow.Length)
+            {
+                samples16kMono.CopyTo(_vadWindow);
+                _detector.AcceptWaveform(_vadWindow);
+            }
+            else if (samples16kMono.Length > _vadWindow.Length)
+            {
+                var offset = 0;
+                while (offset + _vadWindow.Length <= samples16kMono.Length)
+                {
+                    samples16kMono.Slice(offset, _vadWindow.Length).CopyTo(_vadWindow);
+                    _detector.AcceptWaveform(_vadWindow);
+                    offset += _vadWindow.Length;
+                }
+
+                if (offset < samples16kMono.Length)
+                {
+                    _detector.AcceptWaveform(samples16kMono[offset..].ToArray());
+                }
+            }
+            else
+            {
+                // Preserve exact P/Invoke waveform length for sub-window chunks so trailing zeros never pollute VAD state.
+                _detector.AcceptWaveform(samples16kMono.ToArray());
+            }
+
             var isSpeech = _detector.IsSpeechDetected();
 
             // Drain internal completed segment queue so native circular buffer never grows unbounded
