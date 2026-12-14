@@ -29,17 +29,28 @@ public static partial class SenseVoiceOutputParser
     private static partial Regex WhitespaceRegex();
 
     public static ParsedTranscription Parse(SttTranscriptionResult result)
+        => Parse(result, SpokenLanguageHint.Auto);
+
+    public static ParsedTranscription Parse(SttTranscriptionResult result, SpokenLanguageHint languageHint)
     {
         ArgumentNullException.ThrowIfNull(result);
 
         var rawText = result.RawText ?? string.Empty;
 
-        // Prefer explicit language tag embedded in RawText (SenseVoice native output),
-        // falling back to metadata DetectedLanguageTag when absent.
-        var language = ExtractLanguageFromRawText(rawText);
-        if (language == DetectedLanguage.Unknown)
+        DetectedLanguage language;
+        if (languageHint != SpokenLanguageHint.Auto)
         {
-            language = ParseLanguageTag(result.DetectedLanguageTag);
+            language = MapLanguageHint(languageHint);
+        }
+        else
+        {
+            // Prefer explicit language tag embedded in RawText (SenseVoice native output),
+            // falling back to metadata DetectedLanguageTag when absent.
+            language = ExtractLanguageFromRawText(rawText);
+            if (language == DetectedLanguage.Unknown)
+            {
+                language = ParseLanguageTag(result.DetectedLanguageTag);
+            }
         }
 
         var stripped = ControlTagRegex().Replace(rawText, " ");
@@ -48,6 +59,41 @@ public static partial class SenseVoiceOutputParser
         var requiresTranslation = ShouldTranslate(language, cleanText);
         return new ParsedTranscription(language, cleanText, requiresTranslation);
     }
+
+    public static IReadOnlyList<string> ExtractControlTags(string? rawText)
+    {
+        if (string.IsNullOrEmpty(rawText))
+        {
+            return [];
+        }
+
+        var matches = ControlTagRegex().Matches(rawText);
+        if (matches.Count == 0)
+        {
+            return [];
+        }
+
+        var tags = new List<string>(matches.Count);
+        foreach (Match match in matches)
+        {
+            var value = match.Groups[1].Value.Trim();
+            if (value.Length > 0)
+            {
+                tags.Add(value);
+            }
+        }
+
+        return tags;
+    }
+
+    private static DetectedLanguage MapLanguageHint(SpokenLanguageHint hint) => hint switch
+    {
+        SpokenLanguageHint.En => DetectedLanguage.En,
+        SpokenLanguageHint.Ja => DetectedLanguage.Ja,
+        SpokenLanguageHint.Zh => DetectedLanguage.Zh,
+        SpokenLanguageHint.Ko => DetectedLanguage.Ko,
+        _ => DetectedLanguage.Unknown
+    };
 
     public static string? TryExtractLanguageTagFromTokens(IEnumerable<string>? tokens)
     {

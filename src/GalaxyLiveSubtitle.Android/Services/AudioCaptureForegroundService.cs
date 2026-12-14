@@ -16,27 +16,30 @@ using GalaxyLiveSubtitle.Core.Ui;
 namespace GalaxyLiveSubtitle.Android.Services;
 
 /// <summary>
-/// On-device foreground service capturing internal media audio via Android 10+ AudioPlaybackCapture
-/// and streaming frames directly to <see cref="SubtitleRuntimeHost.Orchestrator"/> and <see cref="OverlayWindowManager"/>.
+/// On-device foreground service supporting both Android 10+ AudioPlaybackCapture (InternalMedia)
+/// and low-latency Microphone live interpretation (VoiceRecognition) with automatic screen-off power saving.
 /// Contains zero network or HTTP clients (100% offline inference path).
 /// </summary>
 [Service(
     Name = "com.galaxylivesubtitle.app.AudioCaptureForegroundService",
     Exported = false,
-    ForegroundServiceType = ForegroundService.TypeMediaProjection)]
+    ForegroundServiceType = ForegroundService.TypeMediaProjection | ForegroundService.TypeMicrophone)]
 public sealed class AudioCaptureForegroundService : Service
 {
     public const string ActionStart = "com.galaxylivesubtitle.app.action.START_CAPTURE";
+    public const string ActionStartMicrophone = "com.galaxylivesubtitle.app.action.START_MICROPHONE";
     public const string ActionStop = "com.galaxylivesubtitle.app.action.STOP_CAPTURE";
     public const string ActionToggleDrag = "com.galaxylivesubtitle.app.action.TOGGLE_DRAG";
+    public const string ActionToggleBubble = "com.galaxylivesubtitle.app.action.TOGGLE_BUBBLE";
     public const string ExtraResultCode = "com.galaxylivesubtitle.app.extra.RESULT_CODE";
     public const string ExtraResultData = "com.galaxylivesubtitle.app.extra.RESULT_DATA";
 
     private const string LogTag = "AudioCaptureService";
     private const string NotificationChannelId = "galaxy_live_subtitle_channel";
     private const int NotificationId = 4101;
-    private const int CaptureSampleRateHz = 48_000;
-    private const int CaptureChannels = 2;
+    private const int MediaCaptureSampleRateHz = 48_000;
+    private const int MediaCaptureChannels = 2;
+    private const int MicPreferredSampleRateHz = 16_000;
 
     private SubtitleRuntimeHost? _runtimeHost;
     private OverlayWindowManager? _overlayManager;
@@ -47,6 +50,9 @@ public sealed class AudioCaptureForegroundService : Service
     private CancellationTokenSource? _sessionCts;
     private Task? _captureTask;
     private Task? _orchestratorTask;
+    private ScreenPowerReceiver? _screenReceiver;
+    private AudioSourceMode _activeAudioSource = AudioSourceMode.InternalMedia;
+    private volatile bool _isScreenOffPaused;
 
     public static Intent CreateStartIntent(Context context, int resultCode, Intent resultData)
     {
@@ -54,6 +60,13 @@ public sealed class AudioCaptureForegroundService : Service
         intent.SetAction(ActionStart);
         intent.PutExtra(ExtraResultCode, resultCode);
         intent.PutExtra(ExtraResultData, resultData);
+        return intent;
+    }
+
+    public static Intent CreateStartMicrophoneIntent(Context context)
+    {
+        var intent = new Intent(context, typeof(AudioCaptureForegroundService));
+        intent.SetAction(ActionStartMicrophone);
         return intent;
     }
 
@@ -71,6 +84,13 @@ public sealed class AudioCaptureForegroundService : Service
         return intent;
     }
 
+    public static Intent CreateToggleBubbleIntent(Context context)
+    {
+        var intent = new Intent(context, typeof(AudioCaptureForegroundService));
+        intent.SetAction(ActionToggleBubble);
+        return intent;
+    }
+
     public override IBinder? OnBind(Intent? intent) => null;
 
     public override void OnCreate()
@@ -78,6 +98,7 @@ public sealed class AudioCaptureForegroundService : Service
         base.OnCreate();
         _runtimeHost = SubtitleRuntimeHost.GetOrCreate(this);
         EnsureNotificationChannel();
+        RegisterScreenPowerReceiver();
     }
 
     public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
@@ -95,15 +116,33 @@ public sealed class AudioCaptureForegroundService : Service
             {
                 var updated = _runtimeHost.ToggleDragEditMode();
                 _overlayManager?.SetDragEditMode(updated.IsDragEditMode);
-                UpdateForegroundNotification(updated.IsDragEditMode);
+                UpdateForegroundNotification(updated);
             }
 
             return StartCommandResult.Sticky;
         }
 
+        if (string.Equals(action, ActionToggleBubble, StringComparison.Ordinal))
+        {
+            if (_runtimeHost is not null)
+            {
+                var updated = _runtimeHost.ToggleMinimizedBubble();
+                _overlayManager?.ApplyStyleSettings(updated);
+                UpdateForegroundNotification(updated);
+            }
+
+            return StartCommandResult.Sticky;
+        }
+
+        if (string.Equals(action, ActionStartMicrophone, StringComparison.Ordinal))
+        {
+            StartMicrophoneCaptureSession();
+            return StartCommandResult.NotSticky;
+        }
+
         if (string.Equals(action, ActionStart, StringComparison.Ordinal) && intent is not null)
         {
-            StartCaptureSession(intent);
+            StartInternalMediaCaptureSession(intent);
             return StartCommandResult.NotSticky;
         }
 
@@ -113,25 +152,20 @@ public sealed class AudioCaptureForegroundService : Service
 
     public override void OnDestroy()
     {
+        UnregisterScreenPowerReceiver();
         CleanupSessionResources();
         base.OnDestroy();
     }
 
-    private void StartCaptureSession(Intent intent)
+    private void StartInternalMediaCaptureSession(Intent intent)
     {
         var host = _runtimeHost ??= SubtitleRuntimeHost.GetOrCreate(this);
         CleanupSessionResources();
+        _activeAudioSource = AudioSourceMode.InternalMedia;
+        host.UpdateRuntimePreferences(p => p with { AudioSource = AudioSourceMode.InternalMedia }, persist: false);
 
-        // Android 10+/14+/15 requires calling StartForeground(TypeMediaProjection) BEFORE GetMediaProjection.
-        var notification = BuildNotification(host.IsDragModeEnabled);
-        if (OperatingSystem.IsAndroidVersionAtLeast(29))
-        {
-            StartForeground(NotificationId, notification, ForegroundService.TypeMediaProjection);
-        }
-        else
-        {
-            StartForeground(NotificationId, notification);
-        }
+        // Android 14+ requires passing ONLY the single active ForegroundServiceType (TypeMediaProjection).
+        StartForegroundWithMode(host.StyleSettings, ForegroundService.TypeMediaProjection);
 
         var resultCode = intent.GetIntExtra(ExtraResultCode, (int)Result.Canceled);
         var resultData = ExtractResultDataIntent(intent);
@@ -161,79 +195,30 @@ public sealed class AudioCaptureForegroundService : Service
 
             var audioFormat = new AudioFormat.Builder()
                 .SetEncoding(Encoding.Pcm16bit)!
-                .SetSampleRate(CaptureSampleRateHz)!
+                .SetSampleRate(MediaCaptureSampleRateHz)!
                 .SetChannelMask(ChannelOut.Stereo)!
                 .Build()!;
 
             var minBufferSize = AudioRecord.GetMinBufferSize(
-                CaptureSampleRateHz,
+                MediaCaptureSampleRateHz,
                 ChannelIn.Stereo,
                 Encoding.Pcm16bit);
 
-            var frameBytesPer40Ms = CaptureSampleRateHz * CaptureChannels * sizeof(short) / 25;
+            var frameBytesPer40Ms = MediaCaptureSampleRateHz * MediaCaptureChannels * sizeof(short) / 25;
             var bufferSizeBytes = Math.Max(Math.Max(minBufferSize, 4096) * 2, frameBytesPer40Ms);
 
-            _audioRecord = new AudioRecord.Builder()
+            var audioRecord = new AudioRecord.Builder()
                 .SetAudioFormat(audioFormat)!
                 .SetBufferSizeInBytes(bufferSizeBytes)!
                 .SetAudioPlaybackCaptureConfig(captureConfig)!
                 .Build()!;
 
-            if (_audioRecord.State != State.Initialized)
-            {
-                throw new InvalidOperationException("AudioRecord failed to initialize for AudioPlaybackCapture.");
-            }
-
-            _overlayManager = new OverlayWindowManager(
-                this,
-                host.PreferencesStore,
-                host.StyleSettings,
-                onPositionPersisted: persisted =>
-                    host.UpdateStyleSettings(
-                        s => s with { OffsetX = persisted.OffsetX, OffsetY = persisted.OffsetY },
-                        persist: false));
-
-            _overlayManager.Attach();
-            host.AttachDisplaySink(_overlayManager);
-            host.StyleSettingsChanged += OnStyleSettingsChanged;
-
-            _audioProducer = host.CreateAudioCaptureProducer(CaptureSampleRateHz, CaptureChannels);
-            _sessionCts = new CancellationTokenSource();
-            var ct = _sessionCts.Token;
-
-            _audioRecord.StartRecording();
-            host.SetRunningState(true);
-            RequestQuickTileSync();
-
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await host.TryAutoActivateInstalledModelsAsync(ct).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not System.OperationCanceledException)
-                {
-                    Log.Warn(LogTag, $"Auto-activation error: {ex.Message}");
-                }
-            }, ct);
-
-            _orchestratorTask = Task.Run(async () =>
-            {
-                try
-                {
-                    await host.Orchestrator.RunAsync(_audioProducer.Reader, ct).ConfigureAwait(false);
-                }
-                catch (System.OperationCanceledException)
-                {
-                    // Normal shutdown.
-                }
-                catch (Exception ex)
-                {
-                    Log.Error(LogTag, $"SubtitleOrchestrator loop faulted: {ex}");
-                }
-            }, ct);
-
-            _captureTask = Task.Run(() => RunAudioCaptureLoop(_audioRecord, _audioProducer, bufferSizeBytes, ct), ct);
+            StartPipelineWithAudioRecord(
+                host,
+                audioRecord,
+                MediaCaptureSampleRateHz,
+                MediaCaptureChannels,
+                bufferSizeBytes);
         }
         catch (Exception ex)
         {
@@ -242,13 +227,171 @@ public sealed class AudioCaptureForegroundService : Service
         }
     }
 
-    private static void RunAudioCaptureLoop(
+    private void StartMicrophoneCaptureSession()
+    {
+        var host = _runtimeHost ??= SubtitleRuntimeHost.GetOrCreate(this);
+        CleanupSessionResources();
+        _activeAudioSource = AudioSourceMode.Microphone;
+        host.UpdateRuntimePreferences(p => p with { AudioSource = AudioSourceMode.Microphone }, persist: false);
+
+        // Android 14+ requires passing ONLY the single active ForegroundServiceType (TypeMicrophone).
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            StartForegroundWithMode(host.StyleSettings, ForegroundService.TypeMicrophone);
+        }
+        else
+        {
+            StartForeground(NotificationId, BuildNotification(host.StyleSettings));
+        }
+
+        try
+        {
+            var (audioRecord, sampleRateHz, channels, bufferSizeBytes) = CreateMicrophoneAudioRecord();
+            StartPipelineWithAudioRecord(host, audioRecord, sampleRateHz, channels, bufferSizeBytes);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(LogTag, $"Failed to start Microphone foreground service: {ex}");
+            StopSessionAndSelf();
+        }
+    }
+
+    private static (AudioRecord Record, int SampleRateHz, int Channels, int BufferSizeBytes) CreateMicrophoneAudioRecord()
+    {
+        int[] candidateRates = [MicPreferredSampleRateHz, MediaCaptureSampleRateHz];
+
+        foreach (var rate in candidateRates)
+        {
+            var minBuffer = AudioRecord.GetMinBufferSize(rate, ChannelIn.Mono, Encoding.Pcm16bit);
+            if (minBuffer <= 0)
+            {
+                continue;
+            }
+
+            var frameBytesPer40Ms = rate * sizeof(short) / 25;
+            var bufferSizeBytes = Math.Max(Math.Max(minBuffer, 2048) * 2, frameBytesPer40Ms);
+
+            var audioFormat = new AudioFormat.Builder()
+                .SetEncoding(Encoding.Pcm16bit)!
+                .SetSampleRate(rate)!
+                .SetChannelMask((ChannelOut)(int)ChannelIn.Mono)!
+                .Build()!;
+
+            var record = new AudioRecord.Builder()
+                .SetAudioSource(AudioSource.VoiceRecognition)!
+                .SetAudioFormat(audioFormat)!
+                .SetBufferSizeInBytes(bufferSizeBytes)!
+                .Build()!;
+
+            if (record.State == State.Initialized)
+            {
+                return (record, rate, 1, bufferSizeBytes);
+            }
+
+            record.Release();
+            record.Dispose();
+        }
+
+        throw new InvalidOperationException("AudioRecord failed to initialize for Microphone VoiceRecognition capture.");
+    }
+
+    private void StartPipelineWithAudioRecord(
+        SubtitleRuntimeHost host,
+        AudioRecord audioRecord,
+        int captureSampleRateHz,
+        int captureChannels,
+        int bufferSizeBytes)
+    {
+        _audioRecord = audioRecord;
+        if (_audioRecord.State != State.Initialized)
+        {
+            throw new InvalidOperationException("AudioRecord is not initialized.");
+        }
+
+        host.Orchestrator.ResetSessionClock();
+
+        _overlayManager = new OverlayWindowManager(
+            this,
+            host.PreferencesStore,
+            host.StyleSettings,
+            onStylePersisted: persisted =>
+                host.UpdateStyleSettings(
+                    s => s with
+                    {
+                        OffsetX = persisted.OffsetX,
+                        OffsetY = persisted.OffsetY,
+                        IsRollUpMode = persisted.IsRollUpMode,
+                        IsMinimizedBubble = persisted.IsMinimizedBubble
+                    },
+                    persist: false));
+
+        _overlayManager.Attach();
+        host.AttachDisplaySink(_overlayManager);
+        host.StyleSettingsChanged += OnStyleSettingsChanged;
+        host.DrmSilenceMonitor.DrmSuspectedChanged += OnDrmSilenceChanged;
+
+        _audioProducer = host.CreateAudioCaptureProducer(captureSampleRateHz, captureChannels);
+        _sessionCts = new CancellationTokenSource();
+        var ct = _sessionCts.Token;
+
+        _audioRecord.StartRecording();
+        host.SetRunningState(true);
+        RequestQuickTileSync();
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await host.TryAutoActivateInstalledModelsAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not System.OperationCanceledException)
+            {
+                Log.Warn(LogTag, $"Auto-activation error: {ex.Message}");
+            }
+        }, ct);
+
+        _orchestratorTask = Task.Run(async () =>
+        {
+            try
+            {
+                await host.Orchestrator.RunAsync(_audioProducer.Reader, ct).ConfigureAwait(false);
+            }
+            catch (System.OperationCanceledException)
+            {
+                // Normal shutdown.
+            }
+            catch (Exception ex)
+            {
+                Log.Error(LogTag, $"SubtitleOrchestrator loop faulted: {ex}");
+            }
+        }, ct);
+
+        _captureTask = Task.Run(
+            () => RunAudioCaptureLoop(_audioRecord, _audioProducer, captureChannels, bufferSizeBytes, ct),
+            ct);
+    }
+
+    private void StartForegroundWithMode(OverlayStyleSettings style, ForegroundService serviceType)
+    {
+        var notification = BuildNotification(style);
+        if (OperatingSystem.IsAndroidVersionAtLeast(29))
+        {
+            StartForeground(NotificationId, notification, serviceType);
+        }
+        else
+        {
+            StartForeground(NotificationId, notification);
+        }
+    }
+
+    private void RunAudioCaptureLoop(
         AudioRecord audioRecord,
         AudioCaptureChannelProducer producer,
+        int captureChannels,
         int bufferSizeBytes,
         CancellationToken ct)
     {
-        const int frameBytes = sizeof(short) * CaptureChannels;
+        var frameBytes = sizeof(short) * captureChannels;
         var readBuffer = new byte[Math.Max(frameBytes * 480, bufferSizeBytes / 2)];
 
         try
@@ -258,6 +401,11 @@ public sealed class AudioCaptureForegroundService : Service
                 var bytesRead = audioRecord.Read(readBuffer, 0, readBuffer.Length);
                 if (bytesRead > 0)
                 {
+                    if (_isScreenOffPaused)
+                    {
+                        continue;
+                    }
+
                     var alignedBytes = bytesRead - (bytesRead % frameBytes);
                     if (alignedBytes > 0)
                     {
@@ -287,10 +435,99 @@ public sealed class AudioCaptureForegroundService : Service
         }
     }
 
+    private void HandleScreenOff()
+    {
+        var host = _runtimeHost;
+        if (host is null || !host.IsRunning || _isScreenOffPaused)
+        {
+            return;
+        }
+
+        _isScreenOffPaused = true;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await host.Orchestrator.PauseAndDrainAsync().ConfigureAwait(false);
+                Log.Info(LogTag, "Screen off detected: paused inference pipeline to conserve battery.");
+            }
+            catch (Exception ex) when (ex is not System.OperationCanceledException)
+            {
+                Log.Warn(LogTag, $"Failed to pause pipeline on screen off: {ex.Message}");
+            }
+        });
+    }
+
+    private void HandleScreenOn()
+    {
+        if (!_isScreenOffPaused)
+        {
+            return;
+        }
+
+        _isScreenOffPaused = false;
+        _runtimeHost?.Orchestrator.Resume();
+        Log.Info(LogTag, "Screen on detected: resumed inference pipeline.");
+    }
+
+    private void RegisterScreenPowerReceiver()
+    {
+        if (_screenReceiver is not null)
+        {
+            return;
+        }
+
+        _screenReceiver = new ScreenPowerReceiver(this);
+        var filter = new IntentFilter();
+        filter.AddAction(Intent.ActionScreenOff);
+        filter.AddAction(Intent.ActionScreenOn);
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            RegisterReceiver(_screenReceiver, filter, ReceiverFlags.NotExported);
+        }
+        else
+        {
+#pragma warning disable CA1422
+            RegisterReceiver(_screenReceiver, filter);
+#pragma warning restore CA1422
+        }
+    }
+
+    private void UnregisterScreenPowerReceiver()
+    {
+        if (_screenReceiver is null)
+        {
+            return;
+        }
+
+        try
+        {
+            UnregisterReceiver(_screenReceiver);
+        }
+        catch (Java.Lang.IllegalArgumentException)
+        {
+            // Already unregistered.
+        }
+        finally
+        {
+            _screenReceiver.Dispose();
+            _screenReceiver = null;
+        }
+    }
+
     private void OnStyleSettingsChanged(object? sender, OverlayStyleSettings updated)
     {
         _overlayManager?.ApplyStyleSettings(updated);
-        UpdateForegroundNotification(updated.IsDragEditMode);
+        UpdateForegroundNotification(updated);
+    }
+
+    private void OnDrmSilenceChanged(object? sender, bool isDrmSuspected)
+    {
+        if (_runtimeHost is not null)
+        {
+            UpdateForegroundNotification(_runtimeHost.StyleSettings);
+        }
     }
 
     private void StopSessionAndSelf()
@@ -303,9 +540,17 @@ public sealed class AudioCaptureForegroundService : Service
     private void CleanupSessionResources()
     {
         var host = _runtimeHost;
+        if (_isScreenOffPaused)
+        {
+            _isScreenOffPaused = false;
+            host?.Orchestrator.Resume();
+        }
+
         if (host is not null)
         {
             host.StyleSettingsChanged -= OnStyleSettingsChanged;
+            host.DrmSilenceMonitor.DrmSuspectedChanged -= OnDrmSilenceChanged;
+            host.DrmSilenceMonitor.Reset();
             if (_overlayManager is not null)
             {
                 host.DetachDisplaySink(_overlayManager);
@@ -417,12 +662,18 @@ public sealed class AudioCaptureForegroundService : Service
         notificationManager.CreateNotificationChannel(channel);
     }
 
-    private Notification BuildNotification(bool isDragModeEnabled)
+    private Notification BuildNotification(OverlayStyleSettings style)
     {
         var toggleDragPendingIntent = PendingIntent.GetService(
             this,
             requestCode: 101,
             CreateToggleDragIntent(this),
+            PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent)!;
+
+        var toggleBubblePendingIntent = PendingIntent.GetService(
+            this,
+            requestCode: 103,
+            CreateToggleBubbleIntent(this),
             PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent)!;
 
         var stopPendingIntent = PendingIntent.GetService(
@@ -431,13 +682,30 @@ public sealed class AudioCaptureForegroundService : Service
             CreateStopIntent(this),
             PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent)!;
 
-        var dragActionLabel = isDragModeEnabled ? "위치 고정" : "위치 이동";
+        var dragActionLabel = style.IsDragEditMode ? "위치 고정" : "위치 이동";
+        var bubbleActionLabel = style.IsMinimizedBubble ? "자막 복원" : "버블 축소";
         var dragAction = new Notification.Action.Builder((Icon?)null, dragActionLabel, toggleDragPendingIntent).Build()!;
+        var bubbleAction = new Notification.Action.Builder((Icon?)null, bubbleActionLabel, toggleBubblePendingIntent).Build()!;
         var stopAction = new Notification.Action.Builder((Icon?)null, "자막 중지", stopPendingIntent).Build()!;
 
-        var contentText = isDragModeEnabled
-            ? "자막 위치 이동 모드 활성화됨 — 드래그 후 고정하세요."
-            : "100% 온디바이스 실시간 번역 자막 실행 중";
+        var modeTag = _activeAudioSource == AudioSourceMode.Microphone ? "마이크 통역" : "내부 동영상";
+        string contentText;
+        if (_runtimeHost?.DrmSilenceMonitor.IsDrmSuspected == true)
+        {
+            contentText = "DRM 무음 감지됨 — 설정에서 '마이크 통역' 모드로 전환해 주세요.";
+        }
+        else if (style.IsMinimizedBubble)
+        {
+            contentText = $"[{modeTag}] 최소화 버블 모드 — 화면의 '자막' 버튼을 탭해 복원";
+        }
+        else if (style.IsDragEditMode)
+        {
+            contentText = $"[{modeTag}] 위치 이동 모드 — 드래그 이동 · 더블탭 Roll-up 전환";
+        }
+        else
+        {
+            contentText = $"[{modeTag}] 100% 온디바이스 실시간 번역 자막 실행 중";
+        }
 
         return new Notification.Builder(this, NotificationChannelId)
             .SetContentTitle("Galaxy Live Subtitle")!
@@ -445,14 +713,15 @@ public sealed class AudioCaptureForegroundService : Service
             .SetSmallIcon(global::Android.Resource.Drawable.IcMediaPlay)!
             .SetOngoing(true)!
             .AddAction(dragAction)!
+            .AddAction(bubbleAction)!
             .AddAction(stopAction)!
             .Build()!;
     }
 
-    private void UpdateForegroundNotification(bool isDragModeEnabled)
+    private void UpdateForegroundNotification(OverlayStyleSettings style)
     {
         var notificationManager = GetSystemService(NotificationService) as NotificationManager;
-        notificationManager?.Notify(NotificationId, BuildNotification(isDragModeEnabled));
+        notificationManager?.Notify(NotificationId, BuildNotification(style));
     }
 
     private void RequestQuickTileSync()
@@ -486,6 +755,22 @@ public sealed class AudioCaptureForegroundService : Service
         {
             base.OnStop();
             owner.StopSessionAndSelf();
+        }
+    }
+
+    private sealed class ScreenPowerReceiver(AudioCaptureForegroundService owner) : BroadcastReceiver
+    {
+        public override void OnReceive(Context? context, Intent? intent)
+        {
+            var action = intent?.Action;
+            if (string.Equals(action, Intent.ActionScreenOff, StringComparison.Ordinal))
+            {
+                owner.HandleScreenOff();
+            }
+            else if (string.Equals(action, Intent.ActionScreenOn, StringComparison.Ordinal))
+            {
+                owner.HandleScreenOn();
+            }
         }
     }
 }

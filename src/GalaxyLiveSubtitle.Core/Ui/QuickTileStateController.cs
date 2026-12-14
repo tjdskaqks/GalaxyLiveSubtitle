@@ -1,3 +1,5 @@
+using GalaxyLiveSubtitle.Core.Audio;
+
 namespace GalaxyLiveSubtitle.Core.Ui;
 
 public enum QuickTileAction
@@ -5,7 +7,8 @@ public enum QuickTileAction
     StopOverlayService = 0,
     RequestOverlayPermission,
     OpenModelSetup,
-    LaunchMediaProjectionConsent
+    LaunchMediaProjectionConsent,
+    StartMicrophoneCapture
 }
 
 public static class QuickTileStateController
@@ -19,6 +22,13 @@ public static class QuickTileStateController
         bool isServiceRunning,
         bool hasOverlayPermission,
         bool hasRequiredModelsInstalled)
+        => EvaluateTap(isServiceRunning, hasOverlayPermission, hasRequiredModelsInstalled, AudioSourceMode.InternalMedia);
+
+    public static QuickTileAction EvaluateTap(
+        bool isServiceRunning,
+        bool hasOverlayPermission,
+        bool hasRequiredModelsInstalled,
+        AudioSourceMode audioSource)
     {
         if (isServiceRunning)
         {
@@ -35,7 +45,9 @@ public static class QuickTileStateController
             return QuickTileAction.OpenModelSetup;
         }
 
-        return QuickTileAction.LaunchMediaProjectionConsent;
+        return audioSource == AudioSourceMode.Microphone
+            ? QuickTileAction.StartMicrophoneCapture
+            : QuickTileAction.LaunchMediaProjectionConsent;
     }
 
     public static string GetTileLabel(bool isServiceRunning)

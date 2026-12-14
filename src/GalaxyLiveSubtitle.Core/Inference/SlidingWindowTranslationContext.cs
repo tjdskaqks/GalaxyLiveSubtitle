@@ -76,16 +76,27 @@ public sealed class SlidingWindowTranslationContext
     }
 
     public string BuildPrompt(string promptTemplate, DetectedLanguage sourceLanguage, string sourceText)
+        => BuildPrompt(promptTemplate, sourceLanguage, sourceText, glossaryHintBlock: null, maxContextSentences: null);
+
+    public string BuildPrompt(
+        string promptTemplate,
+        DetectedLanguage sourceLanguage,
+        string sourceText,
+        string? glossaryHintBlock,
+        int? maxContextSentences = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(promptTemplate);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceText);
 
         var sourceLanguageName = ToLanguageDisplayName(sourceLanguage);
-        var contextBlock = BuildContextBlock();
+        var contextBlock = BuildContextBlock(maxContextSentences);
+        var combinedBlock = string.IsNullOrEmpty(glossaryHintBlock)
+            ? contextBlock
+            : string.Concat(glossaryHintBlock, contextBlock);
 
         return promptTemplate
             .Replace("{source_lang}", sourceLanguageName, StringComparison.Ordinal)
-            .Replace("{context_block}", contextBlock, StringComparison.Ordinal)
+            .Replace("{context_block}", combinedBlock, StringComparison.Ordinal)
             .Replace("{source_text}", sourceText.Trim(), StringComparison.Ordinal);
     }
 
@@ -107,8 +118,14 @@ public sealed class SlidingWindowTranslationContext
         _ => "foreign language"
     };
 
-    private string BuildContextBlock()
+    private string BuildContextBlock(int? maxContextSentences)
     {
+        var limit = maxContextSentences ?? MaxSentences;
+        if (limit <= 0)
+        {
+            return string.Empty;
+        }
+
         TranslationHistoryEntry[] snapshot;
         lock (_lock)
         {
@@ -117,7 +134,14 @@ public sealed class SlidingWindowTranslationContext
                 return string.Empty;
             }
 
-            snapshot = [.. _entries];
+            if (_entries.Count <= limit)
+            {
+                snapshot = [.. _entries];
+            }
+            else
+            {
+                snapshot = _entries.Skip(_entries.Count - limit).ToArray();
+            }
         }
 
         var sb = new StringBuilder(128);

@@ -4,15 +4,19 @@ using GalaxyLiveSubtitle.Core.Abstractions;
 using GalaxyLiveSubtitle.Core.Audio;
 using GalaxyLiveSubtitle.Core.Engines;
 using GalaxyLiveSubtitle.Core.Services;
+using GalaxyLiveSubtitle.Core.Transcript;
+using GalaxyLiveSubtitle.Core.Ui;
 
 namespace GalaxyLiveSubtitle.Core.Inference;
 
 public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
 {
     private readonly ISubtitleDisplaySink _sink;
-    private readonly DynamicVadChunker _chunker;
+    private DynamicVadChunker _chunker;
     private readonly SlidingWindowTranslationContext _translationContext;
     private readonly TranslationLruCache? _translationCache;
+    private readonly SubtitleHistoryStore? _historyStore;
+    private readonly DrmSilenceMonitor? _drmSilenceMonitor;
     private readonly int _maxCachedPhraseLength;
     private readonly TimeSpan _streamingThrottleInterval;
     private readonly TimeProvider _timeProvider;
@@ -29,6 +33,9 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
     private Func<ITranslationEngine?>? _translationProvider;
     private Func<string?>? _promptTemplateProvider;
     private string? _lastTranslationModelId;
+    private RuntimeConfigSnapshot _runtimeConfig;
+    private PerformancePreset? _activeChunkerPreset;
+    private long _sessionStartTimestamp;
 
     private TaskCompletionSource _resumeSignal = CreateCompletedTcs();
     private volatile bool _isPaused;
@@ -48,7 +55,9 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         Func<ITranslationEngine?>? translationProvider = null,
         Func<string?>? promptTemplateProvider = null,
         SubtitleOrchestratorOptions? options = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        SubtitleHistoryStore? historyStore = null,
+        DrmSilenceMonitor? drmSilenceMonitor = null)
     {
         ArgumentNullException.ThrowIfNull(sink);
 
@@ -78,17 +87,75 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         _translationCache = opts.TranslationCacheCapacity > 0
             ? new TranslationLruCache(opts.TranslationCacheCapacity)
             : null;
+        _historyStore = historyStore;
+        _drmSilenceMonitor = drmSilenceMonitor;
         _maxCachedPhraseLength = opts.MaxCachedPhraseLength;
         _streamingThrottleInterval = streamingThrottle;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _sessionStartTimestamp = _timeProvider.GetTimestamp();
         _fadeOutDuration = fadeDuration;
         _defaultPromptTemplate = string.IsNullOrWhiteSpace(opts.DefaultPromptTemplate)
             ? SlidingWindowTranslationContext.DefaultPromptTemplate
             : opts.DefaultPromptTemplate;
+
+        _runtimeConfig = RuntimeConfigSnapshot.CreateDefault(opts.ContextWindowSentences);
     }
 
     public TranslationLruCache TranslationCache =>
         _translationCache ?? throw new InvalidOperationException("Translation cache is disabled (TranslationCacheCapacity == 0).");
+
+    public void ResetSessionClock()
+    {
+        Interlocked.Exchange(ref _sessionStartTimestamp, _timeProvider.GetTimestamp());
+        _drmSilenceMonitor?.Reset();
+    }
+
+    public void UpdateRuntimeSettings(
+        SubtitleDisplayMode displayMode,
+        SubtitleRuntimePreferences preferences)
+    {
+        ArgumentNullException.ThrowIfNull(preferences);
+
+        var profile = PerformancePresetProfile.Resolve(preferences.Preset);
+        var glossary = SubtitleGlossary.Parse(preferences.GlossaryText);
+        var nextConfig = new RuntimeConfigSnapshot(
+            DisplayMode: displayMode,
+            AudioSource: preferences.AudioSource,
+            LanguageHint: preferences.LanguageHint,
+            PresetProfile: profile,
+            MaxContextSentences: profile.MaxContextSentences,
+            FilterOptions: preferences.ToFilterOptions(),
+            Glossary: glossary,
+            GlossaryHintBlock: glossary.FormatPromptHint(),
+            GlossaryRawText: preferences.GlossaryText ?? string.Empty);
+
+        var previous = Interlocked.Exchange(ref _runtimeConfig, nextConfig);
+
+        if (!string.Equals(previous.GlossaryRawText, nextConfig.GlossaryRawText, StringComparison.Ordinal) ||
+            previous.FilterOptions.MaskProfanity != nextConfig.FilterOptions.MaskProfanity)
+        {
+            _translationCache?.Clear();
+        }
+
+        if (_activeChunkerPreset != profile.Preset)
+        {
+            lock (_vadLock)
+            {
+                if (_activeChunkerPreset != profile.Preset && Volatile.Read(ref _disposed) == 0)
+                {
+                    var oldChunker = _chunker;
+                    _chunker = new DynamicVadChunker(profile.ToVadChunkingOptions());
+                    _activeChunkerPreset = profile.Preset;
+                    oldChunker.Dispose();
+                }
+            }
+        }
+
+        if (Volatile.Read(ref _translationProvider)?.Invoke() is LlamaSharpTranslationEngine llamaEngine)
+        {
+            llamaEngine.SetMaxTokens(profile.MaxTokens);
+        }
+    }
 
     public void AttachCoordinator(
         EngineHotSwapCoordinator coordinator,
@@ -228,6 +295,12 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             }
         }
 
+        var config = Volatile.Read(ref _runtimeConfig);
+        if (packet.Length > 0)
+        {
+            _drmSilenceMonitor?.ObserveFrame(packet.Span, config.AudioSource);
+        }
+
         var vadEngine = Volatile.Read(ref _vadProvider)?.Invoke();
         if (vadEngine is null || packet.Length == 0)
         {
@@ -280,15 +353,17 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             return;
         }
 
-        var parsed = SenseVoiceOutputParser.Parse(sttResult);
-        if (string.IsNullOrWhiteSpace(parsed.CleanText))
+        var config = Volatile.Read(ref _runtimeConfig);
+        var parsed = SenseVoiceOutputParser.Parse(sttResult, config.LanguageHint);
+        var filteredStt = SubtitleTextFilter.FilterSttOutput(sttResult.RawText, parsed.CleanText, config.FilterOptions);
+        if (filteredStt.IsSuppressed || string.IsNullOrWhiteSpace(filteredStt.Text))
         {
             return;
         }
 
         var utteranceId = Interlocked.Increment(ref _nextUtteranceId);
 
-        if (!parsed.RequiresTranslation)
+        if (filteredStt.IsSoundEventOnly)
         {
             EmitAndScheduleFadeOut(
                 new SubtitleState(
@@ -296,9 +371,30 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
                     Stage: SubtitleStage.FinalKorean,
                     SourceLanguage: parsed.Language,
                     PreviewSourceText: null,
-                    PrimaryKoreanText: parsed.CleanText,
+                    PrimaryKoreanText: filteredStt.Text,
                     IsTranslating: false),
-                epoch);
+                epoch,
+                recordHistory: true,
+                historySourceText: null,
+                historyKoreanText: filteredStt.Text);
+            return;
+        }
+
+        if (config.DisplayMode == SubtitleDisplayMode.OriginalOnly || !parsed.RequiresTranslation)
+        {
+            var isForeignOriginalOnly = config.DisplayMode == SubtitleDisplayMode.OriginalOnly && parsed.RequiresTranslation;
+            EmitAndScheduleFadeOut(
+                new SubtitleState(
+                    UtteranceId: utteranceId,
+                    Stage: SubtitleStage.FinalKorean,
+                    SourceLanguage: parsed.Language,
+                    PreviewSourceText: null,
+                    PrimaryKoreanText: filteredStt.Text,
+                    IsTranslating: false),
+                epoch,
+                recordHistory: true,
+                historySourceText: isForeignOriginalOnly ? filteredStt.Text : null,
+                historyKoreanText: isForeignOriginalOnly ? null : filteredStt.Text);
             return;
         }
 
@@ -315,9 +411,11 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             }
 
             _lastTranslationModelId = currentModelId;
-            cacheEligible = _translationContext.Count == 0 || parsed.CleanText.Length <= _maxCachedPhraseLength;
+            cacheEligible = config.MaxContextSentences == 0 ||
+                            _translationContext.Count == 0 ||
+                            filteredStt.Text.Length <= _maxCachedPhraseLength;
 
-            if (cacheEligible && _translationCache.TryGet(parsed.Language, parsed.CleanText, out var cachedKorean))
+            if (cacheEligible && _translationCache.TryGet(parsed.Language, filteredStt.Text, out var cachedKorean))
             {
                 CancelFadeOutTimer();
                 if (Volatile.Read(ref _seekEpoch) != epoch)
@@ -325,7 +423,10 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
                     return;
                 }
 
-                _translationContext.Add(parsed.CleanText, cachedKorean);
+                if (config.MaxContextSentences > 0)
+                {
+                    _translationContext.Add(filteredStt.Text, cachedKorean);
+                }
 
                 // Fast-path: 0ms instant translated subtitle bypassing PreviewOriginal and LLM decode
                 EmitAndScheduleFadeOut(
@@ -333,10 +434,13 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
                         UtteranceId: utteranceId,
                         Stage: SubtitleStage.Translated,
                         SourceLanguage: parsed.Language,
-                        PreviewSourceText: parsed.CleanText,
+                        PreviewSourceText: filteredStt.Text,
                         PrimaryKoreanText: cachedKorean,
                         IsTranslating: false),
-                    epoch);
+                    epoch,
+                    recordHistory: true,
+                    historySourceText: filteredStt.Text,
+                    historyKoreanText: cachedKorean);
                 return;
             }
         }
@@ -352,7 +456,7 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             UtteranceId: utteranceId,
             Stage: SubtitleStage.PreviewOriginal,
             SourceLanguage: parsed.Language,
-            PreviewSourceText: parsed.CleanText,
+            PreviewSourceText: filteredStt.Text,
             PrimaryKoreanText: null,
             IsTranslating: true));
 
@@ -368,7 +472,12 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             template = _defaultPromptTemplate;
         }
 
-        var prompt = _translationContext.BuildPrompt(template, parsed.Language, parsed.CleanText);
+        var prompt = _translationContext.BuildPrompt(
+            template,
+            parsed.Language,
+            filteredStt.Text,
+            config.GlossaryHintBlock,
+            config.MaxContextSentences);
 
         string translatedRaw;
         try
@@ -382,7 +491,7 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
                     userTurnPrompt,
                     utteranceId,
                     parsed.Language,
-                    parsed.CleanText,
+                    filteredStt.Text,
                     epoch,
                     utteranceCt).ConfigureAwait(false);
             }
@@ -401,19 +510,25 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             return;
         }
 
-        var translatedKorean = translatedRaw?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(translatedKorean))
+        var withGlossary = config.Glossary.Apply(translatedRaw?.Trim() ?? string.Empty);
+        var filteredTranslation = SubtitleTextFilter.FilterTranslatedOutput(withGlossary, config.FilterOptions);
+        if (filteredTranslation.IsSuppressed || string.IsNullOrWhiteSpace(filteredTranslation.Text))
         {
             ScheduleFadeOut(utteranceId, parsed.Language, epoch);
             return;
         }
 
+        var translatedKorean = filteredTranslation.Text;
+
         if (cacheEligible && _translationCache is not null)
         {
-            _translationCache.Set(parsed.Language, parsed.CleanText, translatedKorean);
+            _translationCache.Set(parsed.Language, filteredStt.Text, translatedKorean);
         }
 
-        _translationContext.Add(parsed.CleanText, translatedKorean);
+        if (config.MaxContextSentences > 0)
+        {
+            _translationContext.Add(filteredStt.Text, translatedKorean);
+        }
 
         // Stage 2: Finalize translated Korean subtitle + 3.5s fade-out timer
         EmitAndScheduleFadeOut(
@@ -421,10 +536,13 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
                 UtteranceId: utteranceId,
                 Stage: SubtitleStage.Translated,
                 SourceLanguage: parsed.Language,
-                PreviewSourceText: parsed.CleanText,
+                PreviewSourceText: filteredStt.Text,
                 PrimaryKoreanText: translatedKorean,
                 IsTranslating: false),
-            epoch);
+            epoch,
+            recordHistory: true,
+            historySourceText: filteredStt.Text,
+            historyKoreanText: translatedKorean);
     }
 
     private async Task<string> ConsumeStreamingTranslationAsync(
@@ -534,11 +652,30 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             IsTranslating: false));
     }
 
-    private void EmitAndScheduleFadeOut(SubtitleState state, long expectedEpoch)
+    private void EmitAndScheduleFadeOut(
+        SubtitleState state,
+        long expectedEpoch,
+        bool recordHistory = false,
+        string? historySourceText = null,
+        string? historyKoreanText = null)
     {
         if (Volatile.Read(ref _seekEpoch) != expectedEpoch || Volatile.Read(ref _disposed) != 0)
         {
             return;
+        }
+
+        if (recordHistory && _historyStore is not null)
+        {
+            var startTimestamp = Interlocked.Read(ref _sessionStartTimestamp);
+            var elapsed = _timeProvider.GetElapsedTime(startTimestamp);
+            _historyStore.Record(
+                sourceLanguage: state.SourceLanguage,
+                sourceText: historySourceText,
+                translatedKoreanText: historyKoreanText,
+                startOffset: elapsed,
+                endOffset: null,
+                recordedAtUtc: _timeProvider.GetUtcNow(),
+                defaultDuration: _fadeOutDuration);
         }
 
         _sink.OnSubtitleChanged(state);
@@ -660,4 +797,31 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
     }
 
     private readonly record struct FadeOutToken(long UtteranceId, long Epoch);
+
+    private sealed record RuntimeConfigSnapshot(
+        SubtitleDisplayMode DisplayMode,
+        AudioSourceMode AudioSource,
+        SpokenLanguageHint LanguageHint,
+        PerformancePresetProfile PresetProfile,
+        int MaxContextSentences,
+        SubtitleFilterOptions FilterOptions,
+        SubtitleGlossary Glossary,
+        string GlossaryHintBlock,
+        string GlossaryRawText)
+    {
+        public static RuntimeConfigSnapshot CreateDefault(int defaultContextSentences)
+        {
+            var balanced = PerformancePresetProfile.Resolve(PerformancePreset.Balanced);
+            return new RuntimeConfigSnapshot(
+                DisplayMode: SubtitleDisplayMode.Bilingual,
+                AudioSource: AudioSourceMode.InternalMedia,
+                LanguageHint: SpokenLanguageHint.Auto,
+                PresetProfile: balanced,
+                MaxContextSentences: defaultContextSentences,
+                FilterOptions: SubtitleFilterOptions.Default,
+                Glossary: SubtitleGlossary.Empty,
+                GlossaryHintBlock: string.Empty,
+                GlossaryRawText: string.Empty);
+        }
+    }
 }

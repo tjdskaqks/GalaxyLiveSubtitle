@@ -1,4 +1,31 @@
+using GalaxyLiveSubtitle.Core.Audio;
+using GalaxyLiveSubtitle.Core.Inference;
+
 namespace GalaxyLiveSubtitle.Core.Ui;
+
+public enum SubtitleDisplayMode
+{
+    Bilingual = 0,
+    TranslatedOnly = 1,
+    OriginalOnly = 2
+}
+
+public sealed record SubtitleRuntimePreferences(
+    AudioSourceMode AudioSource = AudioSourceMode.InternalMedia,
+    SpokenLanguageHint LanguageHint = SpokenLanguageHint.Auto,
+    PerformancePreset Preset = PerformancePreset.Balanced,
+    bool ShowSoundEventLabels = true,
+    bool MaskProfanity = false,
+    string GlossaryText = "")
+{
+    public static SubtitleRuntimePreferences Default { get; } = new();
+
+    public SubtitleFilterOptions ToFilterOptions()
+        => new(
+            SuppressHallucinations: true,
+            ShowSoundEventLabels: ShowSoundEventLabels,
+            MaskProfanity: MaskProfanity);
+}
 
 public sealed record OverlayStyleSettings
 {
@@ -36,6 +63,12 @@ public sealed record OverlayStyleSettings
 
     public bool IsDragEditMode { get; init; }
 
+    public SubtitleDisplayMode DisplayMode { get; init; } = SubtitleDisplayMode.Bilingual;
+
+    public bool IsRollUpMode { get; init; }
+
+    public bool IsMinimizedBubble { get; init; }
+
     public OverlayStyleSettings()
     {
     }
@@ -45,13 +78,19 @@ public sealed record OverlayStyleSettings
         int backgroundAlphaPercent = DefaultBackgroundAlphaPercent,
         int offsetX = 0,
         int offsetY = 0,
-        bool isDragEditMode = false)
+        bool isDragEditMode = false,
+        SubtitleDisplayMode displayMode = SubtitleDisplayMode.Bilingual,
+        bool isRollUpMode = false,
+        bool isMinimizedBubble = false)
     {
         FontSizeSp = fontSizeSp;
         BackgroundAlphaPercent = backgroundAlphaPercent;
         OffsetX = offsetX;
         OffsetY = offsetY;
         IsDragEditMode = isDragEditMode;
+        DisplayMode = displayMode;
+        IsRollUpMode = isRollUpMode;
+        IsMinimizedBubble = isMinimizedBubble;
     }
 
     public byte GetBackgroundAlphaByte()

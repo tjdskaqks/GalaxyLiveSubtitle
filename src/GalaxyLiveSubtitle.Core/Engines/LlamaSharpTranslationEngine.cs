@@ -196,6 +196,7 @@ public sealed class LlamaSharpTranslationEngine : IStreamingTranslationEngine
     private BatchedExecutor? _executor;
     private Conversation? _basePrefixConversation;
     private string? _cachedSystemPrefix;
+    private int _maxTokens;
     private int _disposed;
 
     public LlamaSharpTranslationEngine(
@@ -213,6 +214,7 @@ public sealed class LlamaSharpTranslationEngine : IStreamingTranslationEngine
         }
 
         _options = options ?? new LlamaTranslationOptions();
+        _maxTokens = Math.Max(1, _options.MaxTokens);
         _antiPrompts = _options.AntiPrompts is { Count: > 0 }
             ? _options.AntiPrompts
             : LlamaTranslationOptions.DefaultAntiPrompts;
@@ -244,6 +246,14 @@ public sealed class LlamaSharpTranslationEngine : IStreamingTranslationEngine
     public string ModelId { get; }
 
     public int EffectiveGpuLayerCount { get; }
+
+    public int MaxTokens => Volatile.Read(ref _maxTokens);
+
+    public void SetMaxTokens(int maxTokens)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTokens);
+        Volatile.Write(ref _maxTokens, maxTokens);
+    }
 
     /// <summary>
     /// Builds a pure managed model-load specification without triggering <c>LLama.Native.NativeApi</c>
@@ -372,7 +382,8 @@ public sealed class LlamaSharpTranslationEngine : IStreamingTranslationEngine
             var filter = new StreamingAntiPromptFilter(_antiPrompts);
             var vocab = _weights.Vocab;
 
-            for (var i = 0; i < _options.MaxTokens; i++)
+            var maxTokens = Volatile.Read(ref _maxTokens);
+            for (var i = 0; i < maxTokens; i++)
             {
                 ct.ThrowIfCancellationRequested();
 

@@ -56,4 +56,20 @@ public sealed class QuickTileStateControllerTests
 
         Assert.Equal(expectedSubtitle, subtitle);
     }
+
+    [Theory]
+    [InlineData(Core.Audio.AudioSourceMode.InternalMedia, QuickTileAction.LaunchMediaProjectionConsent)]
+    [InlineData(Core.Audio.AudioSourceMode.Microphone, QuickTileAction.StartMicrophoneCapture)]
+    public void EvaluateTap_WithAudioSourceMode_RoutesMicrophoneDirectlyWithoutMediaProjection(
+        Core.Audio.AudioSourceMode audioSource,
+        QuickTileAction expectedAction)
+    {
+        var action = QuickTileStateController.EvaluateTap(
+            isServiceRunning: false,
+            hasOverlayPermission: true,
+            hasRequiredModelsInstalled: true,
+            audioSource: audioSource);
+
+        Assert.Equal(expectedAction, action);
+    }
 }

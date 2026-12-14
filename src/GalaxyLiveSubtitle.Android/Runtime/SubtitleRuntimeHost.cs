@@ -8,6 +8,7 @@ using GalaxyLiveSubtitle.Core.Engines;
 using GalaxyLiveSubtitle.Core.Inference;
 using GalaxyLiveSubtitle.Core.Models;
 using GalaxyLiveSubtitle.Core.Services;
+using GalaxyLiveSubtitle.Core.Transcript;
 using GalaxyLiveSubtitle.Core.Ui;
 
 namespace GalaxyLiveSubtitle.Android.Runtime;
@@ -30,6 +31,7 @@ public sealed class SubtitleRuntimeHost
     private readonly BroadcastSubtitleSink _broadcastSink;
 
     private OverlayStyleSettings _styleSettings;
+    private SubtitleRuntimePreferences _runtimePreferences;
     private SubtitleState? _currentSubtitle;
     private ModelsManifest? _cachedManifest;
     private IReadOnlyList<InstalledModelRecord> _cachedInstalledModels = [];
@@ -50,12 +52,18 @@ public sealed class SubtitleRuntimeHost
         EngineFactory = new DefaultEngineFactory();
 
         _styleSettings = PreferencesStore.LoadStyleSettings();
+        _runtimePreferences = PreferencesStore.LoadRuntimePreferences();
+        HistoryStore = new SubtitleHistoryStore();
+        DrmSilenceMonitor = new DrmSilenceMonitor();
         _broadcastSink = new BroadcastSubtitleSink(OnBroadcastSubtitleChanged);
 
         // Inference orchestrator is 100% on-device with zero network/HttpClient references.
         Orchestrator = new SubtitleOrchestrator(
             sink: _broadcastSink,
-            promptTemplateProvider: ResolveActivePromptTemplate);
+            promptTemplateProvider: ResolveActivePromptTemplate,
+            historyStore: HistoryStore,
+            drmSilenceMonitor: DrmSilenceMonitor);
+        Orchestrator.UpdateRuntimeSettings(_styleSettings.DisplayMode, _runtimePreferences);
 
         _settingsCatalogHttpClient = new HttpClient
         {
@@ -101,6 +109,8 @@ public sealed class SubtitleRuntimeHost
     public ISafStreamSource SafStreamSource { get; }
     public DefaultEngineFactory EngineFactory { get; }
     public SubtitleOrchestrator Orchestrator { get; }
+    public SubtitleHistoryStore HistoryStore { get; }
+    public DrmSilenceMonitor DrmSilenceMonitor { get; }
     public ModelManagerService ModelManager { get; }
     public EngineHotSwapCoordinator HotSwap => ModelManager.HotSwap;
 
@@ -121,6 +131,17 @@ public sealed class SubtitleRuntimeHost
 
     public bool IsDragModeEnabled => StyleSettings.IsDragEditMode;
 
+    public SubtitleRuntimePreferences RuntimePreferences
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _runtimePreferences;
+            }
+        }
+    }
+
     public SubtitleState? CurrentSubtitle
     {
         get
@@ -139,6 +160,7 @@ public sealed class SubtitleRuntimeHost
 
     public event EventHandler<bool>? RuntimeStateChanged;
     public event EventHandler<OverlayStyleSettings>? StyleSettingsChanged;
+    public event EventHandler<SubtitleRuntimePreferences>? RuntimePreferencesChanged;
     public event EventHandler<SubtitleState>? SubtitleUpdated;
 
     public AudioCaptureChannelProducer CreateAudioCaptureProducer(int sampleRateHz = 48_000, int channels = 2)
@@ -187,10 +209,12 @@ public sealed class SubtitleRuntimeHost
         ArgumentNullException.ThrowIfNull(updater);
 
         OverlayStyleSettings updated;
+        SubtitleRuntimePreferences currentRuntime;
         lock (_stateLock)
         {
             updated = updater(_styleSettings);
             _styleSettings = updated;
+            currentRuntime = _runtimePreferences;
         }
 
         if (persist)
@@ -198,7 +222,33 @@ public sealed class SubtitleRuntimeHost
             PreferencesStore.SaveStyleSettings(updated);
         }
 
+        Orchestrator.UpdateRuntimeSettings(updated.DisplayMode, currentRuntime);
         StyleSettingsChanged?.Invoke(this, updated);
+        return updated;
+    }
+
+    public SubtitleRuntimePreferences UpdateRuntimePreferences(
+        Func<SubtitleRuntimePreferences, SubtitleRuntimePreferences> updater,
+        bool persist = true)
+    {
+        ArgumentNullException.ThrowIfNull(updater);
+
+        SubtitleRuntimePreferences updated;
+        OverlayStyleSettings currentStyle;
+        lock (_stateLock)
+        {
+            updated = updater(_runtimePreferences);
+            _runtimePreferences = updated;
+            currentStyle = _styleSettings;
+        }
+
+        if (persist)
+        {
+            PreferencesStore.SaveRuntimePreferences(updated);
+        }
+
+        Orchestrator.UpdateRuntimeSettings(currentStyle.DisplayMode, updated);
+        RuntimePreferencesChanged?.Invoke(this, updated);
         return updated;
     }
 
@@ -207,6 +257,12 @@ public sealed class SubtitleRuntimeHost
 
     public OverlayStyleSettings ToggleDragEditMode()
         => UpdateStyleSettings(s => s with { IsDragEditMode = !s.IsDragEditMode }, persist: false);
+
+    public OverlayStyleSettings ToggleMinimizedBubble()
+        => UpdateStyleSettings(s => s with { IsMinimizedBubble = !s.IsMinimizedBubble }, persist: true);
+
+    public OverlayStyleSettings ToggleRollUpMode()
+        => UpdateStyleSettings(s => s with { IsRollUpMode = !s.IsRollUpMode }, persist: true);
 
     public async Task<ModelsManifest> LoadCatalogAsync(CancellationToken ct = default)
     {
@@ -252,6 +308,12 @@ public sealed class SubtitleRuntimeHost
 
         await ModelManager.ActivateModelAsync(installedModel, descriptor, ct).ConfigureAwait(false);
         PreferencesStore.SaveActiveModelId(installedModel.Category, installedModel.ModelId);
+
+        if (HotSwap.ActiveTranslationEngine is LlamaSharpTranslationEngine llamaEngine)
+        {
+            var profile = PerformancePresetProfile.Resolve(RuntimePreferences.Preset);
+            llamaEngine.SetMaxTokens(profile.MaxTokens);
+        }
     }
 
     public async Task TryAutoActivateInstalledModelsAsync(CancellationToken ct = default)

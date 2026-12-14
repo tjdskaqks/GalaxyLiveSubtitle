@@ -5,6 +5,7 @@ using Android.OS;
 using Android.Provider;
 using Android.Runtime;
 using Android.Widget;
+using GalaxyLiveSubtitle.Android.Platform;
 using GalaxyLiveSubtitle.Android.Services;
 
 namespace GalaxyLiveSubtitle.Android.Activities;
@@ -29,10 +30,7 @@ public sealed class MediaProjectionTrampolineActivity : Activity
         if (!Settings.CanDrawOverlays(this))
         {
             Toast.MakeText(this, "다른 앱 위에 표시 권한이 필요합니다.", ToastLength.Short)?.Show();
-            var overlayIntent = new Intent(
-                Settings.ActionManageOverlayPermission,
-                global::Android.Net.Uri.Parse($"package:{PackageName}"));
-            StartActivity(overlayIntent);
+            StartActivity(AndroidUiFactory.CreateOverlayPermissionIntent(this));
             Finish();
             return;
         }

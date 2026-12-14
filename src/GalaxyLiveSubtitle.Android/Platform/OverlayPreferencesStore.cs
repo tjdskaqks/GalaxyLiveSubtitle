@@ -1,11 +1,13 @@
 using Android.Content;
+using GalaxyLiveSubtitle.Core.Audio;
+using GalaxyLiveSubtitle.Core.Inference;
 using GalaxyLiveSubtitle.Core.Models;
 using GalaxyLiveSubtitle.Core.Ui;
 
 namespace GalaxyLiveSubtitle.Android.Platform;
 
 /// <summary>
-/// Persists overlay style preferences and selected active model IDs in private SharedPreferences.
+/// Persists overlay style preferences, S3 runtime preferences, and selected active model IDs in private SharedPreferences.
 /// </summary>
 public sealed class OverlayPreferencesStore
 {
@@ -14,6 +16,17 @@ public sealed class OverlayPreferencesStore
     private const string KeyBackgroundAlphaPercent = "overlay_bg_alpha_percent";
     private const string KeyOffsetX = "overlay_offset_x";
     private const string KeyOffsetY = "overlay_offset_y";
+    private const string KeyDisplayMode = "overlay_display_mode";
+    private const string KeyIsRollUpMode = "overlay_rollup_mode";
+    private const string KeyIsMinimizedBubble = "overlay_minimized_bubble";
+
+    private const string KeyAudioSource = "runtime_audio_source";
+    private const string KeyLanguageHint = "runtime_language_hint";
+    private const string KeyPerformancePreset = "runtime_performance_preset";
+    private const string KeyShowSoundEventLabels = "runtime_show_sound_events";
+    private const string KeyMaskProfanity = "runtime_mask_profanity";
+    private const string KeyGlossaryText = "runtime_glossary_text";
+
     private const string KeyActiveVadModelId = "active_vad_model_id";
     private const string KeyActiveSttModelId = "active_stt_model_id";
     private const string KeyActiveMtModelId = "active_mt_model_id";
@@ -37,13 +50,22 @@ public sealed class OverlayPreferencesStore
             var alphaPercent = _preferences.GetInt(KeyBackgroundAlphaPercent, OverlayStyleSettings.DefaultBackgroundAlphaPercent);
             var offsetX = _preferences.GetInt(KeyOffsetX, 0);
             var offsetY = _preferences.GetInt(KeyOffsetY, 96);
+            var displayModeRaw = _preferences.GetInt(KeyDisplayMode, (int)SubtitleDisplayMode.Bilingual);
+            var displayMode = Enum.IsDefined(typeof(SubtitleDisplayMode), displayModeRaw)
+                ? (SubtitleDisplayMode)displayModeRaw
+                : SubtitleDisplayMode.Bilingual;
+            var isRollUp = _preferences.GetBoolean(KeyIsRollUpMode, false);
+            var isMinimized = _preferences.GetBoolean(KeyIsMinimizedBubble, false);
 
             return new OverlayStyleSettings(
                 fontSizeSp: fontSizeSp,
                 backgroundAlphaPercent: alphaPercent,
                 offsetX: offsetX,
                 offsetY: offsetY,
-                isDragEditMode: false);
+                isDragEditMode: false,
+                displayMode: displayMode,
+                isRollUpMode: isRollUp,
+                isMinimizedBubble: isMinimized);
         }
     }
 
@@ -63,6 +85,64 @@ public sealed class OverlayPreferencesStore
             editor.PutInt(KeyBackgroundAlphaPercent, settings.BackgroundAlphaPercent);
             editor.PutInt(KeyOffsetX, settings.OffsetX);
             editor.PutInt(KeyOffsetY, settings.OffsetY);
+            editor.PutInt(KeyDisplayMode, (int)settings.DisplayMode);
+            editor.PutBoolean(KeyIsRollUpMode, settings.IsRollUpMode);
+            editor.PutBoolean(KeyIsMinimizedBubble, settings.IsMinimizedBubble);
+            editor.Apply();
+        }
+    }
+
+    public SubtitleRuntimePreferences LoadRuntimePreferences()
+    {
+        lock (_lock)
+        {
+            var audioRaw = _preferences.GetInt(KeyAudioSource, (int)AudioSourceMode.InternalMedia);
+            var audioSource = Enum.IsDefined(typeof(AudioSourceMode), audioRaw)
+                ? (AudioSourceMode)audioRaw
+                : AudioSourceMode.InternalMedia;
+
+            var langRaw = _preferences.GetInt(KeyLanguageHint, (int)SpokenLanguageHint.Auto);
+            var languageHint = Enum.IsDefined(typeof(SpokenLanguageHint), langRaw)
+                ? (SpokenLanguageHint)langRaw
+                : SpokenLanguageHint.Auto;
+
+            var presetRaw = _preferences.GetInt(KeyPerformancePreset, (int)PerformancePreset.Balanced);
+            var preset = Enum.IsDefined(typeof(PerformancePreset), presetRaw)
+                ? (PerformancePreset)presetRaw
+                : PerformancePreset.Balanced;
+
+            var showSoundEvents = _preferences.GetBoolean(KeyShowSoundEventLabels, true);
+            var maskProfanity = _preferences.GetBoolean(KeyMaskProfanity, false);
+            var glossaryText = _preferences.GetString(KeyGlossaryText, string.Empty) ?? string.Empty;
+
+            return new SubtitleRuntimePreferences(
+                AudioSource: audioSource,
+                LanguageHint: languageHint,
+                Preset: preset,
+                ShowSoundEventLabels: showSoundEvents,
+                MaskProfanity: maskProfanity,
+                GlossaryText: glossaryText);
+        }
+    }
+
+    public void SaveRuntimePreferences(SubtitleRuntimePreferences preferences)
+    {
+        ArgumentNullException.ThrowIfNull(preferences);
+
+        lock (_lock)
+        {
+            using var editor = _preferences.Edit();
+            if (editor is null)
+            {
+                return;
+            }
+
+            editor.PutInt(KeyAudioSource, (int)preferences.AudioSource);
+            editor.PutInt(KeyLanguageHint, (int)preferences.LanguageHint);
+            editor.PutInt(KeyPerformancePreset, (int)preferences.Preset);
+            editor.PutBoolean(KeyShowSoundEventLabels, preferences.ShowSoundEventLabels);
+            editor.PutBoolean(KeyMaskProfanity, preferences.MaskProfanity);
+            editor.PutString(KeyGlossaryText, preferences.GlossaryText ?? string.Empty);
             editor.Apply();
         }
     }

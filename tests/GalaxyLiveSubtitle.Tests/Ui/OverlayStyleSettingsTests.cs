@@ -93,4 +93,37 @@ public sealed class OverlayStyleSettingsTests
         Assert.Equal(160, updated.OffsetY);
         Assert.True(updated.IsDragEditMode);
     }
+
+    [Fact]
+    public void S3OverlayExtensions_DefaultValuesAndWithUpdates_Work()
+    {
+        var defaults = new OverlayStyleSettings();
+        Assert.Equal(SubtitleDisplayMode.Bilingual, defaults.DisplayMode);
+        Assert.False(defaults.IsRollUpMode);
+        Assert.False(defaults.IsMinimizedBubble);
+
+        var updated = defaults with
+        {
+            DisplayMode = SubtitleDisplayMode.TranslatedOnly,
+            IsRollUpMode = true,
+            IsMinimizedBubble = true
+        };
+
+        Assert.Equal(SubtitleDisplayMode.TranslatedOnly, updated.DisplayMode);
+        Assert.True(updated.IsRollUpMode);
+        Assert.True(updated.IsMinimizedBubble);
+    }
+
+    [Fact]
+    public void RuntimePreferences_DefaultsMatchExpectedProfile()
+    {
+        var prefs = SubtitleRuntimePreferences.Default;
+
+        Assert.Equal(Core.Audio.AudioSourceMode.InternalMedia, prefs.AudioSource);
+        Assert.Equal(Core.Inference.SpokenLanguageHint.Auto, prefs.LanguageHint);
+        Assert.Equal(Core.Inference.PerformancePreset.Balanced, prefs.Preset);
+        Assert.True(prefs.ShowSoundEventLabels);
+        Assert.False(prefs.MaskProfanity);
+        Assert.Equal(string.Empty, prefs.GlossaryText);
+    }
 }

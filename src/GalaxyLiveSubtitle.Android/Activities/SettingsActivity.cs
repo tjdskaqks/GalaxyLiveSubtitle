@@ -1,25 +1,30 @@
+using System.Text;
 using Android;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using Android.Graphics;
-using Android.Graphics.Drawables;
 using Android.OS;
 using Android.Provider;
+using Android.Text;
 using Android.Util;
 using Android.Views;
 using Android.Widget;
+using GalaxyLiveSubtitle.Android.Platform;
 using GalaxyLiveSubtitle.Android.Runtime;
 using GalaxyLiveSubtitle.Android.Services;
+using GalaxyLiveSubtitle.Core.Audio;
+using GalaxyLiveSubtitle.Core.Inference;
 using GalaxyLiveSubtitle.Core.Models;
+using GalaxyLiveSubtitle.Core.Transcript;
 using GalaxyLiveSubtitle.Core.Ui;
 
 namespace GalaxyLiveSubtitle.Android.Activities;
 
 /// <summary>
 /// One UI dark-friendly main control panel and plugin model manager for Galaxy Live Subtitle.
-/// Handles permissions, overlay style &amp; drag controls, catalog downloads, Samsung Knox SAF import,
-/// and zero-OOM model Hot-Swap activation.
+/// Handles permissions, dual audio source, language/display/performance presets, glossary,
+/// live transcript history with SAF .SRT/.TXT export, and unified model download/SAF import.
 /// </summary>
 [Activity(
     Name = "com.galaxylivesubtitle.app.SettingsActivity",
@@ -31,6 +36,38 @@ public sealed class SettingsActivity : Activity
 {
     private const int RequestCodeRuntimePermissions = 7001;
     private const int RequestCodeSafDocument = 7002;
+    private const int RequestCodeExportSrt = 7003;
+    private const int RequestCodeExportTxt = 7004;
+    private const int MaxDisplayedHistoryRows = 25;
+
+    private static readonly string[] AudioSourceLabels =
+    [
+        "내부 동영상 오디오 (AudioPlaybackCapture)",
+        "마이크 통역 (DRM·해외 강의·대면)"
+    ];
+
+    private static readonly string[] LanguageHintLabels =
+    [
+        "자동 감지 (Auto)",
+        "영어 고정 (English)",
+        "일본어 고정 (Japanese)",
+        "중국어 고정 (Chinese)",
+        "한국어 고정 (Korean)"
+    ];
+
+    private static readonly string[] DisplayModeLabels =
+    [
+        "이중 언어 (원문 + 한국어 번역)",
+        "한국어 번역만 표시 (가림 최소화)",
+        "원문만 표시 (번역 OFF · 초절전 쉐도잉)"
+    ];
+
+    private static readonly string[] PresetLabels =
+    [
+        "초고속 (UltraFast · 260ms / 컨텍스트 0)",
+        "균형 (Balanced · 350ms / 컨텍스트 1)",
+        "고품질 (HighQuality · 550ms / 컨텍스트 2)"
+    ];
 
     private SubtitleRuntimeHost _host = null!;
     private readonly Dictionary<string, DownloadProgress> _activeDownloads = new(StringComparer.OrdinalIgnoreCase);
@@ -42,15 +79,32 @@ public sealed class SettingsActivity : Activity
     private bool _suppressUiEvents;
 
     private TextView _runtimeStatusBadge = null!;
+    private LinearLayout _drmWarningBanner = null!;
     private TextView _permissionStatusText = null!;
     private Button _overlayPermissionButton = null!;
     private Button _runtimePermissionsButton = null!;
     private Button _toggleServiceButton = null!;
+
+    private Spinner _audioSourceSpinner = null!;
+    private Spinner _languageHintSpinner = null!;
+    private Spinner _displayModeSpinner = null!;
+    private Spinner _presetSpinner = null!;
+
     private Switch _dragModeSwitch = null!;
+    private Switch _rollUpSwitch = null!;
+    private Switch _bubbleSwitch = null!;
+    private Switch _soundEventSwitch = null!;
+    private Switch _profanitySwitch = null!;
+
     private TextView _fontSizeLabel = null!;
     private SeekBar _fontSizeSeekBar = null!;
     private TextView _alphaLabel = null!;
     private SeekBar _alphaSeekBar = null!;
+
+    private EditText _glossaryEditText = null!;
+    private TextView _historyCountBadge = null!;
+    private LinearLayout _historyListContainer = null!;
+
     private TextView _storageStatusText = null!;
     private Button _refreshCatalogButton = null!;
     private LinearLayout _modelsContainer = null!;
@@ -61,10 +115,13 @@ public sealed class SettingsActivity : Activity
         _host = SubtitleRuntimeHost.GetOrCreate(this);
 
         BuildUi();
-        BindInitialStyleControls();
+        BindInitialControls();
 
         _host.RuntimeStateChanged += OnRuntimeStateChanged;
         _host.StyleSettingsChanged += OnHostStyleSettingsChanged;
+        _host.RuntimePreferencesChanged += OnHostRuntimePreferencesChanged;
+        _host.HistoryStore.Changed += OnTranscriptHistoryChanged;
+        _host.DrmSilenceMonitor.DrmSuspectedChanged += OnDrmSuspectedChanged;
 
         _ = InitializeModelCatalogAsync();
     }
@@ -73,6 +130,8 @@ public sealed class SettingsActivity : Activity
     {
         base.OnResume();
         RefreshPermissionAndRuntimeViews();
+        RefreshDrmBanner(_host.DrmSilenceMonitor.IsDrmSuspected);
+        RenderTranscriptHistory();
         RefreshFreeStorageLabel();
     }
 
@@ -80,6 +139,9 @@ public sealed class SettingsActivity : Activity
     {
         _host.RuntimeStateChanged -= OnRuntimeStateChanged;
         _host.StyleSettingsChanged -= OnHostStyleSettingsChanged;
+        _host.RuntimePreferencesChanged -= OnHostRuntimePreferencesChanged;
+        _host.HistoryStore.Changed -= OnTranscriptHistoryChanged;
+        _host.DrmSilenceMonitor.DrmSuspectedChanged -= OnDrmSuspectedChanged;
         base.OnDestroy();
     }
 
@@ -89,9 +151,17 @@ public sealed class SettingsActivity : Activity
         base.OnActivityResult(requestCode, resultCode, data);
 #pragma warning restore CA1422
 
-        if (requestCode == RequestCodeSafDocument)
+        switch (requestCode)
         {
-            HandleSafPickerResult(resultCode, data);
+            case RequestCodeSafDocument:
+                HandleSafPickerResult(resultCode, data);
+                break;
+            case RequestCodeExportSrt:
+                HandleTranscriptExportResult(resultCode, data, isSrt: true);
+                break;
+            case RequestCodeExportTxt:
+                HandleTranscriptExportResult(resultCode, data, isSrt: false);
+                break;
         }
     }
 
@@ -109,83 +179,188 @@ public sealed class SettingsActivity : Activity
         var scrollView = new ScrollView(this);
         scrollView.SetBackgroundColor(Color.Rgb(14, 18, 24));
 
-        var root = new LinearLayout(this)
-        {
-            Orientation = Orientation.Vertical
-        };
-        var outerPad = Dp(16);
-        root.SetPadding(outerPad, Dp(24), outerPad, Dp(36));
+        var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        var outerPad = AndroidUiFactory.DpToPx(this, 16);
+        root.SetPadding(outerPad, AndroidUiFactory.DpToPx(this, 24), outerPad, AndroidUiFactory.DpToPx(this, 36));
 
         // Header
-        var headerRow = new LinearLayout(this)
-        {
-            Orientation = Orientation.Horizontal
-        };
-        headerRow.SetGravity(GravityFlags.CenterVertical);
-
         var titleCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        var titleText = CreateTextView("Galaxy Live Subtitle", 22f, Color.White, bold: true);
-        var subtitleText = CreateTextView("100% 온디바이스 실시간 번역 자막 (Sherpa-ONNX + LLamaSharp)", 12.5f, Color.Rgb(148, 163, 184));
-        titleCol.AddView(titleText);
-        titleCol.AddView(subtitleText);
-        headerRow.AddView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "Galaxy Live Subtitle", 22f, Color.White, bold: true));
+        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "100% 온디바이스 실시간 번역 자막 (Sherpa-ONNX + LLamaSharp)", 12.5f, Color.Rgb(148, 163, 184)));
+        _runtimeStatusBadge = AndroidUiFactory.CreatePillBadge(this, "대기 중", Color.Rgb(51, 65, 85), Color.Rgb(226, 232, 240));
+        root.AddView(AndroidUiFactory.CreateHeaderRow(this, titleCol, _runtimeStatusBadge));
 
-        _runtimeStatusBadge = CreatePillBadge("대기 중", Color.Rgb(51, 65, 85), Color.Rgb(226, 232, 240));
-        headerRow.AddView(_runtimeStatusBadge);
-        root.AddView(headerRow);
+        // DRM Silence Alert Banner (shown only when DRM digital silence is suspected)
+        _drmWarningBanner = BuildDrmWarningBanner();
+        root.AddView(_drmWarningBanner);
 
         // Card 1: Runtime & Permissions
-        var controlCard = CreateCardContainer();
-        controlCard.AddView(CreateSectionHeader("실시간 자막 제어 및 권한"));
+        root.AddView(BuildRuntimeControlCard());
 
-        _permissionStatusText = CreateTextView("권한 상태를 확인하는 중...", 13f, Color.Rgb(203, 213, 225));
-        _permissionStatusText.SetPadding(0, Dp(6), 0, Dp(10));
-        controlCard.AddView(_permissionStatusText);
+        // Card 2: Audio Source, Language, Display Mode & Performance Preset
+        root.AddView(BuildInferenceOptionsCard());
 
-        var permButtonsRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        _overlayPermissionButton = CreateActionButton("오버레이 권한 설정", Color.Rgb(30, 58, 138));
-        _overlayPermissionButton.Click += (_, _) => OpenOverlayPermissionSettings();
+        // Card 3: Overlay Style, Roll-up & Bubble Controls
+        root.AddView(BuildOverlayStyleCard());
 
-        _runtimePermissionsButton = CreateActionButton("오디오/알림 권한 요청", Color.Rgb(51, 65, 85));
+        // Card 4: Custom Glossary
+        root.AddView(BuildGlossaryCard());
+
+        // Card 5: Live Transcript History & .SRT / .TXT Export
+        root.AddView(BuildTranscriptHistoryCard());
+
+        // Card 6: Plugin Model Manager
+        root.AddView(BuildModelManagerCard());
+
+        scrollView.AddView(root);
+        SetContentView(scrollView);
+    }
+
+    private LinearLayout BuildDrmWarningBanner()
+    {
+        var banner = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical,
+            Visibility = ViewStates.Gone,
+            Background = AndroidUiFactory.CreateRoundedBackground(
+                Color.Rgb(120, 53, 15),
+                AndroidUiFactory.DpToPx(this, 14),
+                Color.Rgb(251, 191, 36),
+                AndroidUiFactory.DpToPx(this, 1))
+        };
+        var pad = AndroidUiFactory.DpToPx(this, 12);
+        banner.SetPadding(pad, pad, pad, pad);
+        banner.LayoutParameters = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent)
+        {
+            TopMargin = AndroidUiFactory.DpToPx(this, 12)
+        };
+
+        banner.AddView(AndroidUiFactory.CreateTextView(
+            this,
+            "DRM 보호 콘텐츠 무음이 감지되었습니다 (8초 이상 디지털 무음). 넷플릭스 등 DRM 앱은 '마이크 통역' 모드로 전환하면 바로 자막을 볼 수 있습니다.",
+            12.5f,
+            Color.Rgb(254, 243, 199)));
+
+        var switchMicBtn = AndroidUiFactory.CreateActionButton(this, "마이크 통역 모드로 전환", Color.Rgb(217, 119, 6));
+        switchMicBtn.Click += (_, _) =>
+        {
+            _host.UpdateRuntimePreferences(p => p with { AudioSource = AudioSourceMode.Microphone });
+            Toast.MakeText(this, "마이크 통역 모드로 전환했습니다. 자막을 다시 시작해 주세요.", ToastLength.Short)?.Show();
+        };
+        banner.AddView(switchMicBtn, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent)
+        {
+            TopMargin = AndroidUiFactory.DpToPx(this, 8)
+        });
+        return banner;
+    }
+
+    private LinearLayout BuildRuntimeControlCard()
+    {
+        var card = AndroidUiFactory.CreateSectionCard(this);
+        card.AddView(AndroidUiFactory.CreateSectionHeader(this, "실시간 자막 제어 및 권한"));
+
+        _permissionStatusText = AndroidUiFactory.CreateTextView(this, "권한 상태를 확인하는 중...", 13f, Color.Rgb(203, 213, 225));
+        _permissionStatusText.SetPadding(0, AndroidUiFactory.DpToPx(this, 6), 0, AndroidUiFactory.DpToPx(this, 10));
+        card.AddView(_permissionStatusText);
+
+        _overlayPermissionButton = AndroidUiFactory.CreateActionButton(this, "오버레이 권한 설정", Color.Rgb(30, 58, 138));
+        _overlayPermissionButton.Click += (_, _) => StartActivity(AndroidUiFactory.CreateOverlayPermissionIntent(this));
+
+        _runtimePermissionsButton = AndroidUiFactory.CreateActionButton(this, "오디오/알림 권한 요청", Color.Rgb(51, 65, 85));
         _runtimePermissionsButton.Click += (_, _) => RequestAudioAndNotificationPermissions();
 
-        permButtonsRow.AddView(_overlayPermissionButton, WeightedButtonParams(endMarginDp: 8));
-        permButtonsRow.AddView(_runtimePermissionsButton, WeightedButtonParams());
-        controlCard.AddView(permButtonsRow);
+        card.AddView(AndroidUiFactory.CreateTwoColumnRow(this, _overlayPermissionButton, _runtimePermissionsButton));
 
-        _toggleServiceButton = CreateActionButton("실시간 자막 시작", Color.Rgb(14, 165, 233));
+        _toggleServiceButton = AndroidUiFactory.CreateActionButton(this, "실시간 자막 시작", Color.Rgb(14, 165, 233));
         _toggleServiceButton.Click += (_, _) => OnToggleServiceClicked();
-        var startBtnParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        card.AddView(_toggleServiceButton, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent)
         {
-            TopMargin = Dp(12)
-        };
-        controlCard.AddView(_toggleServiceButton, startBtnParams);
-        root.AddView(controlCard);
+            TopMargin = AndroidUiFactory.DpToPx(this, 12)
+        });
 
-        // Card 2: Overlay Style & Drag Mode
-        var styleCard = CreateCardContainer();
-        styleCard.AddView(CreateSectionHeader("자막 오버레이 스타일 & 위치"));
+        return card;
+    }
 
-        _dragModeSwitch = new Switch(this)
-        {
-            Text = "자막 위치 드래그 이동 모드 (잠금 해제 시 터치 이동)"
-        };
-        _dragModeSwitch.SetTextColor(Color.Rgb(226, 232, 240));
-        _dragModeSwitch.SetTextSize(ComplexUnitType.Sp, 14f);
-        _dragModeSwitch.SetPadding(0, Dp(10), 0, Dp(12));
-        _dragModeSwitch.CheckedChange += (_, e) =>
-        {
-            if (_suppressUiEvents)
-            {
-                return;
-            }
+    private LinearLayout BuildInferenceOptionsCard()
+    {
+        var card = AndroidUiFactory.CreateSectionCard(this);
+        card.AddView(AndroidUiFactory.CreateSectionHeader(this, "오디오 소스 · 언어 · 성능 프리셋"));
 
-            _host.SetDragEditMode(e.IsChecked);
-        };
-        styleCard.AddView(_dragModeSwitch);
+        var (audioRow, audioSpinner) = AndroidUiFactory.CreateSpinnerRow(
+            this, "오디오 소스 모드", AudioSourceLabels,
+            pos => _host.UpdateRuntimePreferences(p => p with { AudioSource = (AudioSourceMode)pos }),
+            () => _suppressUiEvents);
+        _audioSourceSpinner = audioSpinner;
+        card.AddView(audioRow);
 
-        _fontSizeLabel = CreateTextView("글자 크기: 20 sp", 13.5f, Color.Rgb(203, 213, 225));
-        styleCard.AddView(_fontSizeLabel);
+        var (langRow, langSpinner) = AndroidUiFactory.CreateSpinnerRow(
+            this, "원본 음성 언어 힌트", LanguageHintLabels,
+            pos => _host.UpdateRuntimePreferences(p => p with { LanguageHint = (SpokenLanguageHint)pos }),
+            () => _suppressUiEvents);
+        _languageHintSpinner = langSpinner;
+        card.AddView(langRow);
+
+        var (displayRow, displaySpinner) = AndroidUiFactory.CreateSpinnerRow(
+            this, "자막 표시 모드", DisplayModeLabels,
+            pos => _host.UpdateStyleSettings(s => s with { DisplayMode = (SubtitleDisplayMode)pos }),
+            () => _suppressUiEvents);
+        _displayModeSpinner = displaySpinner;
+        card.AddView(displayRow);
+
+        var (presetRow, presetSpinner) = AndroidUiFactory.CreateSpinnerRow(
+            this, "배터리 · 성능 프리셋", PresetLabels,
+            pos => _host.UpdateRuntimePreferences(p => p with { Preset = (PerformancePreset)pos }),
+            () => _suppressUiEvents);
+        _presetSpinner = presetSpinner;
+        card.AddView(presetRow);
+
+        _soundEventSwitch = AndroidUiFactory.CreateToggleSwitch(
+            this, "사운드 이벤트 라벨 표시 ([음악]/[웃음]/[박수])",
+            isChecked => _host.UpdateRuntimePreferences(p => p with { ShowSoundEventLabels = isChecked }),
+            () => _suppressUiEvents);
+        card.AddView(_soundEventSwitch);
+
+        _profanitySwitch = AndroidUiFactory.CreateToggleSwitch(
+            this, "비속어 마스킹 필터 (중간 글자 * 처리)",
+            isChecked => _host.UpdateRuntimePreferences(p => p with { MaskProfanity = isChecked }),
+            () => _suppressUiEvents);
+        card.AddView(_profanitySwitch);
+
+        return card;
+    }
+
+    private LinearLayout BuildOverlayStyleCard()
+    {
+        var card = AndroidUiFactory.CreateSectionCard(this);
+        card.AddView(AndroidUiFactory.CreateSectionHeader(this, "자막 오버레이 스타일 · Roll-up · 버블"));
+
+        _dragModeSwitch = AndroidUiFactory.CreateToggleSwitch(
+            this, "위치 드래그 이동 모드 (더블탭 시 Roll-up 전환)",
+            isChecked => _host.SetDragEditMode(isChecked),
+            () => _suppressUiEvents);
+        card.AddView(_dragModeSwitch);
+
+        _rollUpSwitch = AndroidUiFactory.CreateToggleSwitch(
+            this, "Roll-up 누적 보기 (최근 최대 4줄)",
+            isChecked => _host.UpdateStyleSettings(s => s with { IsRollUpMode = isChecked }),
+            () => _suppressUiEvents);
+        card.AddView(_rollUpSwitch);
+
+        _bubbleSwitch = AndroidUiFactory.CreateToggleSwitch(
+            this, "최소화 플로팅 버블 모드 ('자막' 알약 축소)",
+            isChecked => _host.UpdateStyleSettings(s => s with { IsMinimizedBubble = isChecked }),
+            () => _suppressUiEvents);
+        card.AddView(_bubbleSwitch);
+
+        _fontSizeLabel = AndroidUiFactory.CreateTextView(this, "글자 크기: 20 sp", 13.5f, Color.Rgb(203, 213, 225));
+        _fontSizeLabel.SetPadding(0, AndroidUiFactory.DpToPx(this, 6), 0, 0);
+        card.AddView(_fontSizeLabel);
 
         _fontSizeSeekBar = new SeekBar(this)
         {
@@ -198,20 +373,16 @@ public sealed class SettingsActivity : Activity
                 return;
             }
 
-            var nextFontSp = OverlayStyleSettings.MinFontSizeSp + e.Progress;
-            var updated = _host.UpdateStyleSettings(s => s with { FontSizeSp = nextFontSp });
+            var updated = _host.UpdateStyleSettings(s => s with { FontSizeSp = OverlayStyleSettings.MinFontSizeSp + e.Progress });
             UpdateStyleLabels(updated);
         };
-        styleCard.AddView(_fontSizeSeekBar);
+        card.AddView(_fontSizeSeekBar);
 
-        _alphaLabel = CreateTextView("배경 불투명도: 72%", 13.5f, Color.Rgb(203, 213, 225));
-        _alphaLabel.SetPadding(0, Dp(10), 0, 0);
-        styleCard.AddView(_alphaLabel);
+        _alphaLabel = AndroidUiFactory.CreateTextView(this, "배경 불투명도: 72%", 13.5f, Color.Rgb(203, 213, 225));
+        _alphaLabel.SetPadding(0, AndroidUiFactory.DpToPx(this, 8), 0, 0);
+        card.AddView(_alphaLabel);
 
-        _alphaSeekBar = new SeekBar(this)
-        {
-            Max = OverlayStyleSettings.MaxBackgroundAlphaPercent
-        };
+        _alphaSeekBar = new SeekBar(this) { Max = OverlayStyleSettings.MaxBackgroundAlphaPercent };
         _alphaSeekBar.ProgressChanged += (_, e) =>
         {
             if (_suppressUiEvents || !e.FromUser)
@@ -222,48 +393,143 @@ public sealed class SettingsActivity : Activity
             var updated = _host.UpdateStyleSettings(s => s with { BackgroundAlphaPercent = e.Progress });
             UpdateStyleLabels(updated);
         };
-        styleCard.AddView(_alphaSeekBar);
-        root.AddView(styleCard);
-
-        // Card 3: Plugin Model Manager
-        var modelsCard = CreateCardContainer();
-        var modelsHeaderRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        modelsHeaderRow.SetGravity(GravityFlags.CenterVertical);
-
-        var modelsHeaderCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        modelsHeaderCol.AddView(CreateSectionHeader("플러그인 AI 모델 매니저"));
-        _storageStatusText = CreateTextView("여유 저장 공간 계산 중...", 12.5f, Color.Rgb(148, 163, 184));
-        modelsHeaderCol.AddView(_storageStatusText);
-
-        _refreshCatalogButton = CreateActionButton("카탈로그 새로고침", Color.Rgb(51, 65, 85));
-        _refreshCatalogButton.Click += (_, _) => _ = RefreshCatalogFromRemoteAsync();
-
-        modelsHeaderRow.AddView(modelsHeaderCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
-        modelsHeaderRow.AddView(_refreshCatalogButton);
-        modelsCard.AddView(modelsHeaderRow);
-
-        _modelsContainer = new LinearLayout(this)
-        {
-            Orientation = Orientation.Vertical
-        };
-        _modelsContainer.SetPadding(0, Dp(12), 0, 0);
-        modelsCard.AddView(_modelsContainer);
-
-        root.AddView(modelsCard);
-
-        scrollView.AddView(root);
-        SetContentView(scrollView);
+        card.AddView(_alphaSeekBar);
+        return card;
     }
 
-    private void BindInitialStyleControls()
+    private LinearLayout BuildGlossaryCard()
+    {
+        var card = AndroidUiFactory.CreateSectionCard(this);
+        card.AddView(AndroidUiFactory.CreateSectionHeader(this, "사용자 정의 용어집 (고유명사 고정 번역)"));
+        card.AddView(AndroidUiFactory.CreateTextView(
+            this,
+            "한 줄에 하나씩 '원문=고정번역어' 형식으로 입력합니다.",
+            12f,
+            Color.Rgb(148, 163, 184)));
+
+        _glossaryEditText = new EditText(this)
+        {
+            Hint = "예:\nOpenAI=오픈AI\nKubernetes=쿠버네티스",
+            InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine,
+            Gravity = GravityFlags.Top | GravityFlags.Start,
+            Background = AndroidUiFactory.CreateRoundedBackground(
+                Color.Rgb(30, 41, 59),
+                AndroidUiFactory.DpToPx(this, 10),
+                Color.Rgb(51, 65, 85),
+                AndroidUiFactory.DpToPx(this, 1))
+        };
+        _glossaryEditText.SetMinLines(3);
+        _glossaryEditText.SetMaxLines(6);
+        _glossaryEditText.SetTextSize(ComplexUnitType.Sp, 13f);
+        _glossaryEditText.SetTextColor(Color.White);
+        _glossaryEditText.SetHintTextColor(Color.Rgb(100, 116, 139));
+        var editPad = AndroidUiFactory.DpToPx(this, 10);
+        _glossaryEditText.SetPadding(editPad, editPad, editPad, editPad);
+        card.AddView(_glossaryEditText, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent)
+        {
+            TopMargin = AndroidUiFactory.DpToPx(this, 8)
+        });
+
+        var saveGlossaryBtn = AndroidUiFactory.CreateActionButton(this, "용어집 저장 및 즉시 적용", Color.Rgb(5, 150, 105));
+        saveGlossaryBtn.Click += (_, _) =>
+        {
+            var raw = _glossaryEditText.Text ?? string.Empty;
+            var parsed = SubtitleGlossary.Parse(raw);
+            _host.UpdateRuntimePreferences(p => p with { GlossaryText = raw });
+            Toast.MakeText(this, $"용어집 {parsed.Entries.Count}개 항목을 저장했습니다.", ToastLength.Short)?.Show();
+        };
+        card.AddView(saveGlossaryBtn, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent)
+        {
+            TopMargin = AndroidUiFactory.DpToPx(this, 8)
+        });
+        return card;
+    }
+
+    private LinearLayout BuildTranscriptHistoryCard()
+    {
+        var card = AndroidUiFactory.CreateSectionCard(this);
+        _historyCountBadge = AndroidUiFactory.CreatePillBadge(this, "0 문장", Color.Rgb(51, 65, 85), Color.Rgb(226, 232, 240));
+        card.AddView(AndroidUiFactory.CreateHeaderRow(
+            this,
+            AndroidUiFactory.CreateSectionHeader(this, "실시간 대본 히스토리"),
+            _historyCountBadge));
+
+        card.AddView(AndroidUiFactory.CreateTextView(
+            this,
+            "항목을 탭하면 클립보드에 복사됩니다. (.SRT 자막 파일 또는 이중 언어 .TXT 내보내기)",
+            12f,
+            Color.Rgb(148, 163, 184)));
+
+        var exportSrtBtn = AndroidUiFactory.CreateActionButton(this, ".SRT 내보내기", Color.Rgb(2, 132, 199));
+        exportSrtBtn.Click += (_, _) => LaunchTranscriptExportPicker(isSrt: true);
+
+        var exportTxtBtn = AndroidUiFactory.CreateActionButton(this, ".TXT 내보내기", Color.Rgb(30, 64, 175));
+        exportTxtBtn.Click += (_, _) => LaunchTranscriptExportPicker(isSrt: false);
+
+        card.AddView(AndroidUiFactory.CreateTwoColumnRow(this, exportSrtBtn, exportTxtBtn, topMarginDp: 10));
+
+        var clearBtn = AndroidUiFactory.CreateActionButton(this, "히스토리 비우기", Color.Rgb(71, 85, 105));
+        clearBtn.Click += (_, _) =>
+        {
+            _host.HistoryStore.Clear();
+            Toast.MakeText(this, "대본 히스토리를 비웠습니다.", ToastLength.Short)?.Show();
+        };
+        card.AddView(clearBtn, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent)
+        {
+            TopMargin = AndroidUiFactory.DpToPx(this, 6)
+        });
+
+        _historyListContainer = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        _historyListContainer.SetPadding(0, AndroidUiFactory.DpToPx(this, 10), 0, 0);
+        card.AddView(_historyListContainer);
+        return card;
+    }
+
+    private LinearLayout BuildModelManagerCard()
+    {
+        var card = AndroidUiFactory.CreateSectionCard(this);
+        var headerCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        headerCol.AddView(AndroidUiFactory.CreateSectionHeader(this, "플러그인 AI 모델 매니저"));
+        _storageStatusText = AndroidUiFactory.CreateTextView(this, "여유 저장 공간 계산 중...", 12.5f, Color.Rgb(148, 163, 184));
+        headerCol.AddView(_storageStatusText);
+
+        _refreshCatalogButton = AndroidUiFactory.CreateActionButton(this, "카탈로그 새로고침", Color.Rgb(51, 65, 85));
+        _refreshCatalogButton.Click += (_, _) => _ = RefreshCatalogFromRemoteAsync();
+        card.AddView(AndroidUiFactory.CreateHeaderRow(this, headerCol, _refreshCatalogButton));
+
+        _modelsContainer = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        _modelsContainer.SetPadding(0, AndroidUiFactory.DpToPx(this, 12), 0, 0);
+        card.AddView(_modelsContainer);
+        return card;
+    }
+
+    private void BindInitialControls()
     {
         var style = _host.StyleSettings;
+        var runtime = _host.RuntimePreferences;
         _suppressUiEvents = true;
         try
         {
+            _audioSourceSpinner.SetSelection((int)runtime.AudioSource);
+            _languageHintSpinner.SetSelection((int)runtime.LanguageHint);
+            _displayModeSpinner.SetSelection((int)style.DisplayMode);
+            _presetSpinner.SetSelection((int)runtime.Preset);
+
             _dragModeSwitch.Checked = style.IsDragEditMode;
+            _rollUpSwitch.Checked = style.IsRollUpMode;
+            _bubbleSwitch.Checked = style.IsMinimizedBubble;
+            _soundEventSwitch.Checked = runtime.ShowSoundEventLabels;
+            _profanitySwitch.Checked = runtime.MaskProfanity;
+
             _fontSizeSeekBar.Progress = (int)Math.Round(style.FontSizeSp - OverlayStyleSettings.MinFontSizeSp);
             _alphaSeekBar.Progress = style.BackgroundAlphaPercent;
+            _glossaryEditText.Text = runtime.GlossaryText;
             UpdateStyleLabels(style);
         }
         finally
@@ -282,25 +548,30 @@ public sealed class SettingsActivity : Activity
     {
         var hasOverlay = Settings.CanDrawOverlays(this);
         var hasRecordAudio = CheckSelfPermission(Manifest.Permission.RecordAudio) == Permission.Granted;
-        var hasNotifications = !OperatingSystem.IsAndroidVersionAtLeast(33)
-                               || CheckSelfPermission(Manifest.Permission.PostNotifications) == Permission.Granted;
+        var hasNotifications = !OperatingSystem.IsAndroidVersionAtLeast(33) ||
+                               CheckSelfPermission(Manifest.Permission.PostNotifications) == Permission.Granted;
 
         _permissionStatusText.Text =
             $"오버레이 권한: {(hasOverlay ? "허용됨" : "필요")}  |  오디오 권한: {(hasRecordAudio ? "허용됨" : "필요")}  |  알림 권한: {(hasNotifications ? "허용됨" : "필요")}";
 
-        _overlayPermissionButton.Enabled = !hasOverlay;
-        _runtimePermissionsButton.Enabled = !(hasRecordAudio && hasNotifications);
+        AndroidUiFactory.ApplyButtonEnabledState(_overlayPermissionButton, !hasOverlay);
+        AndroidUiFactory.ApplyButtonEnabledState(_runtimePermissionsButton, !(hasRecordAudio && hasNotifications));
 
         var isRunning = _host.IsRunning;
-        _runtimeStatusBadge.Text = isRunning ? "실행 중" : "대기 중";
-        SetPillColor(
+        var modeLabel = _host.RuntimePreferences.AudioSource == AudioSourceMode.Microphone ? "마이크 통역" : "내부 동영상";
+        _runtimeStatusBadge.Text = isRunning ? $"실행 중 ({modeLabel})" : "대기 중";
+        AndroidUiFactory.SetPillColor(
+            this,
             _runtimeStatusBadge,
             isRunning ? Color.Rgb(6, 95, 70) : Color.Rgb(51, 65, 85),
             isRunning ? Color.Rgb(167, 243, 208) : Color.Rgb(226, 232, 240));
 
-        _toggleServiceButton.Text = isRunning ? "실시간 자막 중지" : "실시간 자막 시작";
-        SetButtonColor(_toggleServiceButton, isRunning ? Color.Rgb(220, 38, 38) : Color.Rgb(14, 165, 233));
+        _toggleServiceButton.Text = isRunning ? "실시간 자막 중지" : $"실시간 자막 시작 ({modeLabel})";
+        AndroidUiFactory.SetButtonColor(this, _toggleServiceButton, isRunning ? Color.Rgb(220, 38, 38) : Color.Rgb(14, 165, 233));
     }
+
+    private void RefreshDrmBanner(bool isDrmSuspected)
+        => _drmWarningBanner.Visibility = isDrmSuspected ? ViewStates.Visible : ViewStates.Gone;
 
     private void RefreshFreeStorageLabel()
     {
@@ -315,8 +586,103 @@ public sealed class SettingsActivity : Activity
         }
     }
 
+    private void RenderTranscriptHistory()
+    {
+        var snapshot = _host.HistoryStore.GetSnapshot();
+        _historyCountBadge.Text = $"{snapshot.Count} 문장";
+        _historyListContainer.RemoveAllViews();
+
+        if (snapshot.Count == 0)
+        {
+            _historyListContainer.AddView(AndroidUiFactory.CreateTextView(
+                this, "아직 기록된 자막이 없습니다.", 12.5f, Color.Rgb(100, 116, 139)));
+            return;
+        }
+
+        foreach (var entry in snapshot.TakeLast(MaxDisplayedHistoryRows).Reverse())
+        {
+            var rowText = FormatHistoryRowText(entry);
+            var itemView = AndroidUiFactory.CreateTextView(this, rowText, 12.5f, Color.Rgb(226, 232, 240));
+            itemView.Background = AndroidUiFactory.CreateRoundedBackground(
+                Color.Rgb(26, 34, 46), AndroidUiFactory.DpToPx(this, 8));
+            var pad = AndroidUiFactory.DpToPx(this, 8);
+            itemView.SetPadding(pad, pad, pad, pad);
+            itemView.Click += (_, _) => CopyToClipboard(rowText);
+
+            _historyListContainer.AddView(itemView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MatchParent,
+                ViewGroup.LayoutParams.WrapContent)
+            {
+                BottomMargin = AndroidUiFactory.DpToPx(this, 6)
+            });
+        }
+    }
+
+    private void CopyToClipboard(string text)
+    {
+        var clipboard = GetSystemService(ClipboardService) as global::Android.Content.ClipboardManager;
+        if (clipboard is not null)
+        {
+            clipboard.PrimaryClip = ClipData.NewPlainText("GalaxyLiveSubtitle", text);
+            Toast.MakeText(this, "클립보드에 복사했습니다.", ToastLength.Short)?.Show();
+        }
+    }
+
+    private void LaunchTranscriptExportPicker(bool isSrt)
+    {
+        if (_host.HistoryStore.Count == 0)
+        {
+            Toast.MakeText(this, "내보낼 대본 히스토리가 없습니다.", ToastLength.Short)?.Show();
+            return;
+        }
+
+        var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        var intent = new Intent(Intent.ActionCreateDocument);
+        intent.AddCategory(Intent.CategoryOpenable);
+        intent.SetType(isSrt ? "application/x-subrip" : "text/plain");
+        intent.PutExtra(Intent.ExtraTitle, $"galaxy_subtitle_{stamp}.{(isSrt ? "srt" : "txt")}");
+#pragma warning disable CA1422
+        StartActivityForResult(intent, isSrt ? RequestCodeExportSrt : RequestCodeExportTxt);
+#pragma warning restore CA1422
+    }
+
+    private void HandleTranscriptExportResult(Result resultCode, Intent? data, bool isSrt)
+    {
+        var uri = resultCode == Result.Ok ? data?.Data : null;
+        if (uri is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var snapshot = _host.HistoryStore.GetSnapshot();
+            var content = isSrt
+                ? SubtitleTranscriptExporter.ExportSrt(snapshot)
+                : SubtitleTranscriptExporter.ExportBilingualText(snapshot);
+
+            using var stream = ContentResolver?.OpenOutputStream(uri)
+                ?? throw new IOException("선택한 저장 경로를 열 수 없습니다.");
+            using var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            writer.Write(content);
+            writer.Flush();
+
+            Toast.MakeText(this, $"{(isSrt ? ".SRT" : ".TXT")} 파일로 {snapshot.Count}개 자막을 저장했습니다.", ToastLength.Short)?.Show();
+        }
+        catch (Exception ex)
+        {
+            Toast.MakeText(this, $"대본 내보내기 실패: {ex.Message}", ToastLength.Long)?.Show();
+        }
+    }
+
     private void OnRuntimeStateChanged(object? sender, bool isRunning)
         => RunOnUiThread(RefreshPermissionAndRuntimeViews);
+
+    private void OnDrmSuspectedChanged(object? sender, bool isDrmSuspected)
+        => RunOnUiThread(() => RefreshDrmBanner(isDrmSuspected));
+
+    private void OnTranscriptHistoryChanged(object? sender, EventArgs e)
+        => RunOnUiThread(RenderTranscriptHistory);
 
     private void OnHostStyleSettingsChanged(object? sender, OverlayStyleSettings updated)
     {
@@ -326,12 +692,37 @@ public sealed class SettingsActivity : Activity
             try
             {
                 _dragModeSwitch.Checked = updated.IsDragEditMode;
+                _rollUpSwitch.Checked = updated.IsRollUpMode;
+                _bubbleSwitch.Checked = updated.IsMinimizedBubble;
+                _displayModeSpinner.SetSelection((int)updated.DisplayMode);
                 UpdateStyleLabels(updated);
             }
             finally
             {
                 _suppressUiEvents = false;
             }
+        });
+    }
+
+    private void OnHostRuntimePreferencesChanged(object? sender, SubtitleRuntimePreferences updated)
+    {
+        RunOnUiThread(() =>
+        {
+            _suppressUiEvents = true;
+            try
+            {
+                _audioSourceSpinner.SetSelection((int)updated.AudioSource);
+                _languageHintSpinner.SetSelection((int)updated.LanguageHint);
+                _presetSpinner.SetSelection((int)updated.Preset);
+                _soundEventSwitch.Checked = updated.ShowSoundEventLabels;
+                _profanitySwitch.Checked = updated.MaskProfanity;
+            }
+            finally
+            {
+                _suppressUiEvents = false;
+            }
+
+            RefreshPermissionAndRuntimeViews();
         });
     }
 
@@ -346,7 +737,7 @@ public sealed class SettingsActivity : Activity
         if (!Settings.CanDrawOverlays(this))
         {
             Toast.MakeText(this, "먼저 '다른 앱 위에 표시' 권한을 허용해 주세요.", ToastLength.Short)?.Show();
-            OpenOverlayPermissionSettings();
+            StartActivity(AndroidUiFactory.CreateOverlayPermissionIntent(this));
             return;
         }
 
@@ -356,15 +747,20 @@ public sealed class SettingsActivity : Activity
             return;
         }
 
-        StartActivity(new Intent(this, typeof(MediaProjectionTrampolineActivity)));
-    }
+        if (_host.RuntimePreferences.AudioSource == AudioSourceMode.Microphone)
+        {
+            if (CheckSelfPermission(Manifest.Permission.RecordAudio) != Permission.Granted)
+            {
+                Toast.MakeText(this, "마이크 통역 모드를 위해 오디오 권한을 허용해 주세요.", ToastLength.Short)?.Show();
+                RequestAudioAndNotificationPermissions();
+                return;
+            }
 
-    private void OpenOverlayPermissionSettings()
-    {
-        var intent = new Intent(
-            Settings.ActionManageOverlayPermission,
-            global::Android.Net.Uri.Parse($"package:{PackageName}"));
-        StartActivity(intent);
+            StartForegroundService(AudioCaptureForegroundService.CreateStartMicrophoneIntent(this));
+            return;
+        }
+
+        StartActivity(new Intent(this, typeof(MediaProjectionTrampolineActivity)));
     }
 
     private void RequestAudioAndNotificationPermissions()
@@ -400,7 +796,7 @@ public sealed class SettingsActivity : Activity
 
     private async Task RefreshCatalogFromRemoteAsync()
     {
-        RunOnUiThread(() => _refreshCatalogButton.Enabled = false);
+        RunOnUiThread(() => AndroidUiFactory.ApplyButtonEnabledState(_refreshCatalogButton, false));
         try
         {
             _manifest = await _host.RefreshCatalogAsync().ConfigureAwait(false);
@@ -417,7 +813,7 @@ public sealed class SettingsActivity : Activity
         }
         finally
         {
-            RunOnUiThread(() => _refreshCatalogButton.Enabled = true);
+            RunOnUiThread(() => AndroidUiFactory.ApplyButtonEnabledState(_refreshCatalogButton, true));
         }
     }
 
@@ -428,7 +824,7 @@ public sealed class SettingsActivity : Activity
 
         if (_manifest is null || _manifest.Models.Count == 0)
         {
-            _modelsContainer.AddView(CreateTextView("표시할 모델 카탈로그가 없습니다.", 13f, Color.Rgb(148, 163, 184)));
+            _modelsContainer.AddView(AndroidUiFactory.CreateTextView(this, "표시할 모델 카탈로그가 없습니다.", 13f, Color.Rgb(148, 163, 184)));
             return;
         }
 
@@ -452,8 +848,8 @@ public sealed class SettingsActivity : Activity
                     ModelCategory.Omni => "OMNI (통합 음성-번역)",
                     _ => currentGroup.Value.ToString()
                 };
-                var groupView = CreateTextView(groupTitle, 13f, Color.Rgb(56, 189, 248), bold: true);
-                groupView.SetPadding(0, Dp(10), 0, Dp(6));
+                var groupView = AndroidUiFactory.CreateTextView(this, groupTitle, 13f, Color.Rgb(56, 189, 248), bold: true);
+                groupView.SetPadding(0, AndroidUiFactory.DpToPx(this, 10), 0, AndroidUiFactory.DpToPx(this, 6));
                 _modelsContainer.AddView(groupView);
             }
 
@@ -467,22 +863,20 @@ public sealed class SettingsActivity : Activity
         var container = new LinearLayout(this)
         {
             Orientation = Orientation.Vertical,
-            Background = CreateRoundedBackground(Color.Rgb(26, 34, 46), Dp(12), strokeColor: Color.Rgb(51, 65, 85), strokeWidthPx: Dp(1))
+            Background = AndroidUiFactory.CreateRoundedBackground(
+                Color.Rgb(26, 34, 46),
+                AndroidUiFactory.DpToPx(this, 12),
+                strokeColor: Color.Rgb(51, 65, 85),
+                strokeWidthPx: AndroidUiFactory.DpToPx(this, 1))
         };
-        var pad = Dp(12);
+        var pad = AndroidUiFactory.DpToPx(this, 12);
         container.SetPadding(pad, pad, pad, pad);
-        var cardParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        container.LayoutParameters = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent)
         {
-            BottomMargin = Dp(10)
+            BottomMargin = AndroidUiFactory.DpToPx(this, 10)
         };
-        container.LayoutParameters = cardParams;
-
-        // Top row: Name + status badge
-        var topRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        topRow.SetGravity(GravityFlags.CenterVertical);
-
-        var nameText = CreateTextView($"{descriptor.DisplayName}  v{descriptor.Version}", 15f, Color.White, bold: true);
-        topRow.AddView(nameText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
         var (badgeBg, badgeFg) = card.Status switch
         {
@@ -491,8 +885,10 @@ public sealed class SettingsActivity : Activity
             ModelInstallStatus.Downloading => (Color.Rgb(120, 53, 15), Color.Rgb(253, 230, 138)),
             _ => (Color.Rgb(51, 65, 85), Color.Rgb(203, 213, 225))
         };
-        topRow.AddView(CreatePillBadge(card.StatusBadgeText, badgeBg, badgeFg));
-        container.AddView(topRow);
+        container.AddView(AndroidUiFactory.CreateHeaderRow(
+            this,
+            AndroidUiFactory.CreateTextView(this, $"{descriptor.DisplayName}  v{descriptor.Version}", 15f, Color.White, bold: true),
+            AndroidUiFactory.CreatePillBadge(this, card.StatusBadgeText, badgeBg, badgeFg)));
 
         var gpuSummary = descriptor.RecommendedGpuLayerCount > 0
             ? $"권장 GPU 레이어: {descriptor.RecommendedGpuLayerCount}"
@@ -500,21 +896,22 @@ public sealed class SettingsActivity : Activity
         var companionNote = card.RequiresCompanionFiles
             ? $" · 보조 파일: {string.Join(", ", descriptor.CompanionFiles.Select(static c => c.FileName))}"
             : string.Empty;
-        var metaText = CreateTextView(
+        var metaText = AndroidUiFactory.CreateTextView(
+            this,
             $"크기: {FormatBytes(descriptor.TotalRequiredBytes)} · {descriptor.EngineType} · {gpuSummary}{companionNote}",
             12f,
             Color.Rgb(148, 163, 184));
-        metaText.SetPadding(0, Dp(4), 0, Dp(8));
+        metaText.SetPadding(0, AndroidUiFactory.DpToPx(this, 4), 0, AndroidUiFactory.DpToPx(this, 8));
         container.AddView(metaText);
 
-        // Progress bar (visible while downloading or importing)
         var progressBar = new ProgressBar(this, null, global::Android.Resource.Attribute.ProgressBarStyleHorizontal)
         {
             Max = 100,
             Progress = card.ActiveProgress is not null ? (int)Math.Round(card.ActiveProgress.Percentage) : 0,
             Visibility = card.Status == ModelInstallStatus.Downloading ? ViewStates.Visible : ViewStates.Gone
         };
-        var progressLabel = CreateTextView(
+        var progressLabel = AndroidUiFactory.CreateTextView(
+            this,
             card.ActiveProgress is not null ? FormatProgressText(card.ActiveProgress) : string.Empty,
             11.5f,
             Color.Rgb(253, 230, 138));
@@ -523,30 +920,21 @@ public sealed class SettingsActivity : Activity
         container.AddView(progressLabel);
         _downloadProgressViews[descriptor.Id] = (progressBar, progressLabel);
 
-        // Row 1 buttons: Download + Knox SAF Import
-        var row1 = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        var downloadBtn = CreateActionButton("다운로드", Color.Rgb(2, 132, 199));
-        downloadBtn.Enabled = card.CanDownload;
-        downloadBtn.Alpha = card.CanDownload ? 1f : 0.45f;
-        downloadBtn.Click += (_, _) => _ = DownloadModelAsync(descriptor);
+        var downloadBtn = AndroidUiFactory.CreateActionButton(this, "다운로드", Color.Rgb(2, 132, 199));
+        AndroidUiFactory.ApplyButtonEnabledState(downloadBtn, card.CanDownload);
+        downloadBtn.Click += (_, _) => _ = ExecuteModelTransferAsync(
+            descriptor,
+            progress => _host.ModelManager.DownloadModelAsync(descriptor, progress),
+            successMessage: $"'{descriptor.DisplayName}' 설치가 완료되었습니다.",
+            failurePrefix: $"다운로드 실패 ({descriptor.DisplayName})");
 
-        var safBtn = CreateActionButton("보안 폴더/로컬 임포트 (SAF)", Color.Rgb(71, 85, 105));
-        safBtn.Enabled = card.CanImportSaf;
-        safBtn.Alpha = card.CanImportSaf ? 1f : 0.45f;
+        var safBtn = AndroidUiFactory.CreateActionButton(this, "보안 폴더/로컬 임포트 (SAF)", Color.Rgb(71, 85, 105));
+        AndroidUiFactory.ApplyButtonEnabledState(safBtn, card.CanImportSaf);
         safBtn.Click += (_, _) => StartSafImportFlow(descriptor);
+        container.AddView(AndroidUiFactory.CreateTwoColumnRow(this, downloadBtn, safBtn, topMarginDp: 8));
 
-        row1.AddView(downloadBtn, WeightedButtonParams(endMarginDp: 8));
-        row1.AddView(safBtn, WeightedButtonParams());
-        container.AddView(row1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-        {
-            TopMargin = Dp(8)
-        });
-
-        // Row 2 buttons: Hot-Swap Activate + Delete
-        var row2 = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        var activateBtn = CreateActionButton("Hot-Swap 활성화", Color.Rgb(5, 150, 105));
-        activateBtn.Enabled = card.CanActivateHotSwap;
-        activateBtn.Alpha = card.CanActivateHotSwap ? 1f : 0.45f;
+        var activateBtn = AndroidUiFactory.CreateActionButton(this, "Hot-Swap 활성화", Color.Rgb(5, 150, 105));
+        AndroidUiFactory.ApplyButtonEnabledState(activateBtn, card.CanActivateHotSwap);
         activateBtn.Click += (_, _) =>
         {
             if (card.InstalledRecord is not null)
@@ -555,9 +943,8 @@ public sealed class SettingsActivity : Activity
             }
         };
 
-        var deleteBtn = CreateActionButton("삭제", Color.Rgb(185, 28, 28));
-        deleteBtn.Enabled = card.CanDelete;
-        deleteBtn.Alpha = card.CanDelete ? 1f : 0.45f;
+        var deleteBtn = AndroidUiFactory.CreateActionButton(this, "삭제", Color.Rgb(185, 28, 28));
+        AndroidUiFactory.ApplyButtonEnabledState(deleteBtn, card.CanDelete);
         deleteBtn.Click += (_, _) =>
         {
             if (card.InstalledRecord is not null)
@@ -565,21 +952,24 @@ public sealed class SettingsActivity : Activity
                 _ = DeleteInstalledModelAsync(card.InstalledRecord);
             }
         };
-
-        row2.AddView(activateBtn, WeightedButtonParams(endMarginDp: 8));
-        row2.AddView(deleteBtn, WeightedButtonParams());
-        container.AddView(row2, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-        {
-            TopMargin = Dp(6)
-        });
+        container.AddView(AndroidUiFactory.CreateTwoColumnRow(this, activateBtn, deleteBtn, topMarginDp: 6));
 
         return container;
     }
 
-    private async Task DownloadModelAsync(ModelDescriptor descriptor)
+    private async Task ExecuteModelTransferAsync(
+        ModelDescriptor descriptor,
+        Func<IProgress<DownloadProgress>, Task> transferOperation,
+        string successMessage,
+        string failurePrefix)
     {
-        var initial = new DownloadProgress(descriptor.Id, descriptor.FileName, 0, descriptor.TotalRequiredBytes, 0, DownloadPhase.CheckingStorage);
-        _activeDownloads[descriptor.Id] = initial;
+        _activeDownloads[descriptor.Id] = new DownloadProgress(
+            descriptor.Id,
+            descriptor.FileName,
+            0,
+            descriptor.TotalRequiredBytes,
+            0,
+            DownloadPhase.CheckingStorage);
         RunOnUiThread(RenderModelCards);
 
         var progress = new Progress<DownloadProgress>(p =>
@@ -599,7 +989,7 @@ public sealed class SettingsActivity : Activity
 
         try
         {
-            await _host.ModelManager.DownloadModelAsync(descriptor, progress).ConfigureAwait(false);
+            await transferOperation(progress).ConfigureAwait(false);
             _installedModels = await _host.RefreshInstalledModelsSnapshotAsync().ConfigureAwait(false);
             await _host.TryAutoActivateInstalledModelsAsync().ConfigureAwait(false);
 
@@ -608,7 +998,7 @@ public sealed class SettingsActivity : Activity
                 _activeDownloads.Remove(descriptor.Id);
                 RefreshFreeStorageLabel();
                 RenderModelCards();
-                Toast.MakeText(this, $"'{descriptor.DisplayName}' 설치가 완료되었습니다.", ToastLength.Short)?.Show();
+                Toast.MakeText(this, successMessage, ToastLength.Short)?.Show();
             });
         }
         catch (Exception ex)
@@ -617,7 +1007,7 @@ public sealed class SettingsActivity : Activity
             {
                 _activeDownloads.Remove(descriptor.Id);
                 RenderModelCards();
-                Toast.MakeText(this, $"다운로드 실패 ({descriptor.DisplayName}): {ex.Message}", ToastLength.Long)?.Show();
+                Toast.MakeText(this, $"{failurePrefix}: {ex.Message}", ToastLength.Long)?.Show();
             });
         }
     }
@@ -625,10 +1015,7 @@ public sealed class SettingsActivity : Activity
     private void StartSafImportFlow(ModelDescriptor descriptor)
     {
         _pendingSafImport = new PendingSafImportSession(descriptor);
-        Toast.MakeText(
-            this,
-            $"주 모델 파일({descriptor.FileName})을 선택해 주세요.",
-            ToastLength.Short)?.Show();
+        Toast.MakeText(this, $"주 모델 파일({descriptor.FileName})을 선택해 주세요.", ToastLength.Short)?.Show();
         LaunchSafDocumentPicker();
     }
 
@@ -670,77 +1057,24 @@ public sealed class SettingsActivity : Activity
             session.NextCompanionIndex++;
         }
 
-        // If the model requires companion files (e.g., SenseVoice tokens.txt), prompt sequentially.
         if (session.NextCompanionIndex < session.Descriptor.CompanionFiles.Count)
         {
             var nextCompanion = session.Descriptor.CompanionFiles[session.NextCompanionIndex];
-            Toast.MakeText(
-                this,
-                $"보조 파일({nextCompanion.FileName})을 추가로 선택해 주세요.",
-                ToastLength.Long)?.Show();
+            Toast.MakeText(this, $"보조 파일({nextCompanion.FileName})을 추가로 선택해 주세요.", ToastLength.Long)?.Show();
             LaunchSafDocumentPicker();
             return;
         }
 
         _pendingSafImport = null;
-        _ = ExecuteSafImportAsync(session);
-    }
-
-    private async Task ExecuteSafImportAsync(PendingSafImportSession session)
-    {
-        var descriptor = session.Descriptor;
-        _activeDownloads[descriptor.Id] = new DownloadProgress(
-            descriptor.Id,
-            descriptor.FileName,
-            0,
-            descriptor.TotalRequiredBytes,
-            0,
-            DownloadPhase.CheckingStorage);
-        RunOnUiThread(RenderModelCards);
-
-        var progress = new Progress<DownloadProgress>(p =>
-        {
-            RunOnUiThread(() =>
-            {
-                _activeDownloads[descriptor.Id] = p;
-                if (_downloadProgressViews.TryGetValue(descriptor.Id, out var views))
-                {
-                    views.Bar.Visibility = ViewStates.Visible;
-                    views.Bar.Progress = Math.Clamp((int)Math.Round(p.Percentage), 0, 100);
-                    views.Label.Visibility = ViewStates.Visible;
-                    views.Label.Text = FormatProgressText(p);
-                }
-            });
-        });
-
-        try
-        {
-            await _host.ModelManager.ImportModelFromSafAsync(
-                descriptor,
+        _ = ExecuteModelTransferAsync(
+            session.Descriptor,
+            progress => _host.ModelManager.ImportModelFromSafAsync(
+                session.Descriptor,
                 session.PrimaryContentUri!,
                 session.CompanionUris.Count > 0 ? session.CompanionUris : null,
-                progress).ConfigureAwait(false);
-
-            _installedModels = await _host.RefreshInstalledModelsSnapshotAsync().ConfigureAwait(false);
-            await _host.TryAutoActivateInstalledModelsAsync().ConfigureAwait(false);
-
-            RunOnUiThread(() =>
-            {
-                _activeDownloads.Remove(descriptor.Id);
-                RefreshFreeStorageLabel();
-                RenderModelCards();
-                Toast.MakeText(this, $"'{descriptor.DisplayName}' SAF 임포트 완료!", ToastLength.Short)?.Show();
-            });
-        }
-        catch (Exception ex)
-        {
-            RunOnUiThread(() =>
-            {
-                _activeDownloads.Remove(descriptor.Id);
-                RenderModelCards();
-                Toast.MakeText(this, $"SAF 임포트 실패: {ex.Message}", ToastLength.Long)?.Show();
-            });
-        }
+                progress),
+            successMessage: $"'{session.Descriptor.DisplayName}' SAF 임포트 완료!",
+            failurePrefix: "SAF 임포트 실패");
     }
 
     private async Task ActivateModelHotSwapAsync(InstalledModelRecord record, ModelDescriptor descriptor)
@@ -782,110 +1116,25 @@ public sealed class SettingsActivity : Activity
         }
     }
 
-    private LinearLayout CreateCardContainer()
+    private static string FormatHistoryRowText(SubtitleTranscriptEntry entry)
     {
-        var card = new LinearLayout(this)
-        {
-            Orientation = Orientation.Vertical,
-            Background = CreateRoundedBackground(Color.Rgb(22, 29, 39), Dp(16))
-        };
-        var pad = Dp(16);
-        card.SetPadding(pad, pad, pad, pad);
-        card.LayoutParameters = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MatchParent,
-            ViewGroup.LayoutParams.WrapContent)
-        {
-            TopMargin = Dp(14)
-        };
-        return card;
-    }
+        var stamp = $"{(int)entry.StartOffset.TotalHours:00}:{entry.StartOffset.Minutes:00}:{entry.StartOffset.Seconds:00}";
+        var hasKorean = !string.IsNullOrWhiteSpace(entry.TranslatedKoreanText);
+        var hasSource = !string.IsNullOrWhiteSpace(entry.SourceText);
 
-    private TextView CreateSectionHeader(string text)
-        => CreateTextView(text, 16f, Color.White, bold: true);
-
-    private TextView CreateTextView(string text, float sizeSp, Color color, bool bold = false)
-    {
-        var tv = new TextView(this) { Text = text };
-        tv.SetTextSize(ComplexUnitType.Sp, sizeSp);
-        tv.SetTextColor(color);
-        if (bold)
+        if (hasKorean && hasSource)
         {
-            tv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+            return $"[{stamp}] {entry.TranslatedKoreanText}\n({entry.SourceText})";
         }
 
-        return tv;
-    }
-
-    private TextView CreatePillBadge(string text, Color backgroundColor, Color textColor)
-    {
-        var badge = CreateTextView(text, 11.5f, textColor, bold: true);
-        badge.SetPadding(Dp(10), Dp(4), Dp(10), Dp(4));
-        badge.Background = CreateRoundedBackground(backgroundColor, Dp(999));
-        return badge;
-    }
-
-    private void SetPillColor(TextView badge, Color backgroundColor, Color textColor)
-    {
-        badge.SetTextColor(textColor);
-        badge.Background = CreateRoundedBackground(backgroundColor, Dp(999));
-    }
-
-    private Button CreateActionButton(string text, Color backgroundColor)
-    {
-        var btn = new Button(this)
-        {
-            Text = text
-        };
-        btn.SetAllCaps(false);
-        btn.SetTextSize(ComplexUnitType.Sp, 13f);
-        btn.SetTextColor(Color.White);
-        btn.SetPadding(Dp(12), Dp(10), Dp(12), Dp(10));
-        SetButtonColor(btn, backgroundColor);
-        return btn;
-    }
-
-    private void SetButtonColor(Button button, Color backgroundColor)
-        => button.Background = CreateRoundedBackground(backgroundColor, Dp(10));
-
-    private static GradientDrawable CreateRoundedBackground(
-        Color fillColor,
-        int radiusPx,
-        Color? strokeColor = null,
-        int strokeWidthPx = 0)
-    {
-        var drawable = new GradientDrawable();
-        drawable.SetColor(fillColor);
-        drawable.SetCornerRadius(radiusPx);
-        if (strokeColor.HasValue && strokeWidthPx > 0)
-        {
-            drawable.SetStroke(strokeWidthPx, strokeColor.Value);
-        }
-
-        return drawable;
-    }
-
-    private LinearLayout.LayoutParams WeightedButtonParams(int endMarginDp = 0)
-        => new(0, ViewGroup.LayoutParams.WrapContent, 1f)
-        {
-            RightMargin = Dp(endMarginDp)
-        };
-
-    private int Dp(int dp)
-    {
-        var density = Resources?.DisplayMetrics?.Density ?? 3f;
-        return (int)Math.Round(dp * density);
+        return $"[{stamp}] {(hasKorean ? entry.TranslatedKoreanText : entry.SourceText)}";
     }
 
     private static string FormatBytes(long bytes)
     {
         const double gb = 1024d * 1024d * 1024d;
         const double mb = 1024d * 1024d;
-        if (bytes >= gb)
-        {
-            return $"{bytes / gb:0.00} GB";
-        }
-
-        return $"{bytes / mb:0.0} MB";
+        return bytes >= gb ? $"{bytes / gb:0.00} GB" : $"{bytes / mb:0.0} MB";
     }
 
     private static string FormatProgressText(DownloadProgress progress)

@@ -1,8 +1,11 @@
+using Android;
 using Android.App;
 using Android.Content;
+using Android.Content.PM;
 using Android.Provider;
 using Android.Service.QuickSettings;
 using GalaxyLiveSubtitle.Android.Activities;
+using GalaxyLiveSubtitle.Android.Platform;
 using GalaxyLiveSubtitle.Android.Runtime;
 using GalaxyLiveSubtitle.Core.Ui;
 
@@ -10,13 +13,14 @@ namespace GalaxyLiveSubtitle.Android.Services;
 
 /// <summary>
 /// Samsung Galaxy Quick Settings one-tap tile toggling real-time on-device subtitles.
-/// Uses API 34+ PendingIntent overload for StartActivityAndCollapse with API 29-33 fallback.
+/// Starts Microphone mode directly without MediaProjection consent, and uses API 34+ PendingIntent
+/// overload for StartActivityAndCollapse with API 29-33 fallback.
 /// </summary>
 [Service(
     Name = "com.galaxylivesubtitle.app.SubtitleTileService",
     Exported = true,
     Label = "실시간 번역 자막",
-    Permission = global::Android.Manifest.Permission.BindQuickSettingsTile)]
+    Permission = Manifest.Permission.BindQuickSettingsTile)]
 [IntentFilter(["android.service.quicksettings.action.QS_TILE"])]
 [MetaData(ActiveTileMetaData, Value = "true")]
 public sealed class SubtitleTileService : TileService
@@ -54,7 +58,8 @@ public sealed class SubtitleTileService : TileService
         var action = QuickTileStateController.EvaluateTap(
             isServiceRunning: host.IsRunning,
             hasOverlayPermission: hasOverlayPermission,
-            hasRequiredModelsInstalled: hasRequiredModels);
+            hasRequiredModelsInstalled: hasRequiredModels,
+            audioSource: host.RuntimePreferences.AudioSource);
 
         switch (action)
         {
@@ -64,17 +69,24 @@ public sealed class SubtitleTileService : TileService
                 break;
 
             case QuickTileAction.RequestOverlayPermission:
-                var overlayIntent = new Intent(
-                    Settings.ActionManageOverlayPermission,
-                    global::Android.Net.Uri.Parse($"package:{PackageName}"));
+                var overlayIntent = AndroidUiFactory.CreateOverlayPermissionIntent(this);
                 overlayIntent.AddFlags(ActivityFlags.NewTask);
                 LaunchActivityAndCollapseCompat(overlayIntent, requestCode: 201);
                 break;
 
             case QuickTileAction.OpenModelSetup:
-                var settingsIntent = new Intent(this, typeof(SettingsActivity));
-                settingsIntent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop);
-                LaunchActivityAndCollapseCompat(settingsIntent, requestCode: 202);
+                OpenSettingsActivity();
+                break;
+
+            case QuickTileAction.StartMicrophoneCapture:
+                if (CheckSelfPermission(Manifest.Permission.RecordAudio) != Permission.Granted)
+                {
+                    OpenSettingsActivity();
+                    break;
+                }
+
+                StartForegroundService(AudioCaptureForegroundService.CreateStartMicrophoneIntent(this));
+                UpdateTileState(isRunning: true, hasOverlayPermission, hasRequiredModels);
                 break;
 
             case QuickTileAction.LaunchMediaProjectionConsent:
@@ -83,6 +95,13 @@ public sealed class SubtitleTileService : TileService
                 LaunchActivityAndCollapseCompat(trampolineIntent, requestCode: 203);
                 break;
         }
+    }
+
+    private void OpenSettingsActivity()
+    {
+        var settingsIntent = new Intent(this, typeof(SettingsActivity));
+        settingsIntent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop);
+        LaunchActivityAndCollapseCompat(settingsIntent, requestCode: 202);
     }
 
     private void SyncTileVisuals(SubtitleRuntimeHost host)
