@@ -2,6 +2,7 @@ using Android.Content;
 using Android.Graphics;
 using Android.Graphics.Drawables;
 using Android.Provider;
+using Android.Runtime;
 using Android.Util;
 using Android.Views;
 using Android.Widget;
@@ -20,11 +21,21 @@ public enum SemanticHapticType
 /// Custom TextView that draws a crisp round-joined stroke behind the text fill when OutlineWidthPx > 0,
 /// enabling true WCAG-oriented outline subtitles over bright short-form video without opaque boxes.
 /// </summary>
-public sealed class OutlinedSubtitleTextView(Context context) : TextView(context)
+public sealed class OutlinedSubtitleTextView : TextView
 {
     private float _outlineWidthPx;
     private Color _outlineColor = Color.Black;
     private bool _isDrawingStroke;
+
+    public OutlinedSubtitleTextView(Context context)
+        : base(context)
+    {
+    }
+
+    public OutlinedSubtitleTextView(IntPtr javaReference, JniHandleOwnership transfer)
+        : base(javaReference, transfer)
+    {
+    }
 
     public void ConfigureOutline(float widthPx, Color outlineColor)
     {

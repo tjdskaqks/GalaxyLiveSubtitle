@@ -849,9 +849,10 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         }
     }
 
-    private sealed class OverlayTouchListener(OverlayWindowManager owner) : Java.Lang.Object, View.IOnTouchListener
+    private sealed class OverlayTouchListener : Java.Lang.Object, View.IOnTouchListener
     {
-        private readonly float _tapSlopPx = AndroidUiFactory.DpToPx(owner._context, 10);
+        private readonly WeakReference<OverlayWindowManager>? _ownerRef;
+        private readonly float _tapSlopPx;
         private float _downRawX;
         private float _downRawY;
         private int _initialX;
@@ -859,9 +860,26 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         private bool _moved;
         private long _lastTapTimeMs;
 
+        public OverlayTouchListener(OverlayWindowManager owner)
+            : base()
+        {
+            _ownerRef = new WeakReference<OverlayWindowManager>(owner);
+            _tapSlopPx = AndroidUiFactory.DpToPx(owner._context, 10);
+        }
+
+        public OverlayTouchListener()
+            : base()
+        {
+        }
+
+        public OverlayTouchListener(IntPtr javaReference, JniHandleOwnership transfer)
+            : base(javaReference, transfer)
+        {
+        }
+
         public bool OnTouch(View? v, MotionEvent? e)
         {
-            if (e is null || owner._layoutParams is null)
+            if (_ownerRef is null || !_ownerRef.TryGetTarget(out var owner) || e is null || owner._layoutParams is null)
             {
                 return false;
             }

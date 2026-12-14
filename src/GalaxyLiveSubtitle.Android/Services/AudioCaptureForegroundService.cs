@@ -851,19 +851,63 @@ public sealed class AudioCaptureForegroundService : Service
 #pragma warning restore CA1422
     }
 
-    private sealed class ProjectionStopCallback(AudioCaptureForegroundService owner) : MediaProjection.Callback
+    private sealed class ProjectionStopCallback : MediaProjection.Callback
     {
+        private readonly WeakReference<AudioCaptureForegroundService>? _ownerRef;
+
+        public ProjectionStopCallback(AudioCaptureForegroundService owner)
+            : base()
+        {
+            _ownerRef = new WeakReference<AudioCaptureForegroundService>(owner);
+        }
+
+        public ProjectionStopCallback()
+            : base()
+        {
+        }
+
+        public ProjectionStopCallback(IntPtr javaReference, JniHandleOwnership transfer)
+            : base(javaReference, transfer)
+        {
+        }
+
         public override void OnStop()
         {
             base.OnStop();
-            owner.StopSessionAndSelf();
+            if (_ownerRef?.TryGetTarget(out var owner) == true)
+            {
+                owner.StopSessionAndSelf();
+            }
         }
     }
 
-    private sealed class ScreenPowerReceiver(AudioCaptureForegroundService owner) : BroadcastReceiver
+    private sealed class ScreenPowerReceiver : BroadcastReceiver
     {
+        private readonly WeakReference<AudioCaptureForegroundService>? _ownerRef;
+
+        public ScreenPowerReceiver(AudioCaptureForegroundService owner)
+            : base()
+        {
+            _ownerRef = new WeakReference<AudioCaptureForegroundService>(owner);
+        }
+
+        public ScreenPowerReceiver()
+            : base()
+        {
+        }
+
+        public ScreenPowerReceiver(IntPtr javaReference, JniHandleOwnership transfer)
+            : base(javaReference, transfer)
+        {
+        }
+
         public override void OnReceive(Context? context, Intent? intent)
         {
+            if (_ownerRef is null || !_ownerRef.TryGetTarget(out var owner))
+            {
+                return;
+            }
+
             var action = intent?.Action;
             if (string.Equals(action, Intent.ActionScreenOff, StringComparison.Ordinal))
             {

@@ -14,14 +14,14 @@
 ![.NET 11 / C# 14](https://img.shields.io/badge/.NET_11_%2F_C%23_14-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 ![Android ARM64](https://img.shields.io/badge/Android_ARM64-Galaxy_Flagship-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![100% On-Device](https://img.shields.io/badge/Inference-100%25_On--Device-0A7E8C?style=flat-square)
-![276 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-276%2F276_Passing-2EA043?style=flat-square)
-![GitHub Release v1.5.0](https://img.shields.io/badge/Release-v1.5.0-1F6FEB?style=flat-square&logo=github)
+![279 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-279%2F279_Passing-2EA043?style=flat-square)
+![GitHub Release v1.5.1](https://img.shields.io/badge/Release-v1.5.1-1F6FEB?style=flat-square&logo=github)
 
 ---
 
 ## 핵심 특징 & 경쟁 앱 대비 강점
 
-| 영역 | GalaxyLiveSubtitle v1.5.0 | 일반 클라우드/번역 자막 앱 |
+| 영역 | GalaxyLiveSubtitle v1.5.1 | 일반 클라우드/번역 자막 앱 |
 | --- | --- | --- |
 | **학술 논문·One UI 기반 모바일 UX** | **CHI '14·Hoober 엄지 도달 존** 기반 **Samsung One UI 4탭 + 하단 고정 동적 CTA 도크**, OLED True Black(`#000000`) Focus Block 카드, **원탭 시청 프로필(비밀모드·일본어/일반/릴스/현장 통역)**, **WYSIWYG 라이브 자막 프리뷰**, **시나리오별 추천 5종 원터치 설치**, `≥48dp` 터치 타깃 & 시맨틱 햅틱 | 끝없는 단일 설정 스크롤, 원시 ML 용어 나열, 회색 비활성 버튼 벽 |
 | **자막 HCI & 숏폼 Safe-Zone 오버레이** | **Romero-Ortells (2026) 번역 한국어 상단 계층**, **WCAG 2.2 AAA 스크림/진짜 외곽선 4종 테마**, **9:16 릴스·쇼츠 Safe-Zone(하단 24% · 우측 레일 회피)**, **BBC §21.5 스트리밍 좌측 정렬 안티지터** & **CHI '23 140ms 페이드 스무딩** | 릴스 좋아요/댓글 버튼과 자막 겹침, 토큰 추가마다 좌우 흔들림, 가독성 저하 |
@@ -138,7 +138,7 @@ flowchart LR
 ## 설치 및 사용 가이드 (Samsung Galaxy)
 
 ### 1. APK 설치
-1. [GitHub Releases (`v1.5.0`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.5.0)에서 `GalaxyLiveSubtitle-v1.5.0-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
+1. [GitHub Releases (`v1.5.1`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.5.1)에서 `GalaxyLiveSubtitle-v1.5.1-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
 2. 필요 시 `SHA256SUMS.txt`로 APK 무결성을 확인합니다.
 
 ### 2. 필수 권한 허용
@@ -175,7 +175,7 @@ cd GalaxyLiveSubtitle
 # 2. .NET 11 / JDK 21 / Android SDK 환경 변수 주입 (PowerShell 5.1+)
 . .\scripts\use-env.ps1
 
-# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (276개 테스트)
+# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (279개 테스트)
 dotnet test tests/GalaxyLiveSubtitle.Tests/GalaxyLiveSubtitle.Tests.csproj --nologo
 
 # 4. Release 솔루션 빌드 + 서명된 Android ARM64 APK / AAB 패키징
@@ -217,7 +217,7 @@ GalaxyLiveSubtitle/
 │       ├── Runtime/                             # SubtitleRuntimeHost (화면 꺼짐 자동 일시정지 & 라이프사이클)
 │       └── Services/                            # AudioCaptureForegroundService, SubtitleTileService (퀵 타일)
 └── tests/
-    └── GalaxyLiveSubtitle.Tests/                # 276개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
+    └── GalaxyLiveSubtitle.Tests/                # 279개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
 ```
 
 ### 참고 문서

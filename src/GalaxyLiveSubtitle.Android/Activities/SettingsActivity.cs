@@ -7,6 +7,7 @@ using Android.Graphics;
 using Android.Graphics.Drawables;
 using Android.OS;
 using Android.Provider;
+using Android.Runtime;
 using Android.Text;
 using Android.Util;
 using Android.Views;
@@ -81,6 +82,11 @@ public sealed class SettingsActivity : Activity
     private LinearLayout _shellRoot = null!;
     private LinearLayout _scrollHost = null!;
     private LinearLayout _bottomNavWrapper = null!;
+    private ShellWindowInsetsListener? _windowInsetsListener;
+    private int _lastInsetLeft = -1;
+    private int _lastInsetTop = -1;
+    private int _lastInsetRight = -1;
+    private int _lastInsetBottom = -1;
     private ScrollView _contentScrollView = null!;
     private readonly LinearLayout[] _tabPanels = new LinearLayout[4];
     private readonly TextView[] _tabButtons = new TextView[4];
@@ -140,10 +146,10 @@ public sealed class SettingsActivity : Activity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        ConfigureDarkSystemBars();
         _host = SubtitleRuntimeHost.GetOrCreate(this);
 
         BuildUi();
+        ConfigureDarkSystemBars();
         BindInitialControls();
         SelectTab(TabHome, withHaptic: false);
 
@@ -173,6 +179,11 @@ public sealed class SettingsActivity : Activity
         _host.RuntimePreferencesChanged -= OnHostRuntimePreferencesChanged;
         _host.HistoryStore.Changed -= OnTranscriptHistoryChanged;
         _host.DrmSilenceMonitor.DrmSuspectedChanged -= OnDrmSuspectedChanged;
+
+        _shellRoot?.SetOnApplyWindowInsetsListener(null);
+        _windowInsetsListener?.Dispose();
+        _windowInsetsListener = null;
+
         base.OnDestroy();
     }
 
@@ -213,24 +224,46 @@ public sealed class SettingsActivity : Activity
 
     private void ConfigureDarkSystemBars()
     {
-        var window = Window;
-        if (window is null)
+        try
         {
-            return;
-        }
+            var window = Window;
+            if (window is null)
+            {
+                return;
+            }
 
-        if (OperatingSystem.IsAndroidVersionAtLeast(30))
-        {
-            // Keep white status/navigation bar icons on OLED dark canvas (APPEARANCE_LIGHT_STATUS_BARS=8 | NAVIGATION_BARS=16)
-            window.InsetsController?.SetSystemBarsAppearance(0, 8 | 16);
-        }
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                // Defer InsetsController access until DecorView is attached (prevents PhoneWindow.getInsetsController() NPE on Samsung One UI).
+                var decorView = window.DecorView;
+                decorView?.Post(() =>
+                {
+                    try
+                    {
+                        if (OperatingSystem.IsAndroidVersionAtLeast(30) && !IsDestroyed && !IsFinishing)
+                        {
+                            // Keep white status/navigation bar icons on OLED dark canvas (APPEARANCE_LIGHT_STATUS_BARS=8 | NAVIGATION_BARS=16)
+                            window.InsetsController?.SetSystemBarsAppearance(0, 8 | 16);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        global::Android.Util.Log.Warn("SettingsActivity", $"Deferred InsetsController update skipped: {ex.Message}");
+                    }
+                });
+            }
 
-        if (!OperatingSystem.IsAndroidVersionAtLeast(35))
-        {
+            if (!OperatingSystem.IsAndroidVersionAtLeast(35))
+            {
 #pragma warning disable CA1422
-            window.SetStatusBarColor(AndroidUiFactory.CanvasOledBlack);
-            window.SetNavigationBarColor(Color.Rgb(8, 11, 18));
+                window.SetStatusBarColor(AndroidUiFactory.CanvasOledBlack);
+                window.SetNavigationBarColor(Color.Rgb(8, 11, 18));
 #pragma warning restore CA1422
+            }
+        }
+        catch (Exception ex)
+        {
+            global::Android.Util.Log.Warn("SettingsActivity", $"ConfigureDarkSystemBars skipped: {ex.Message}");
         }
     }
 
@@ -271,16 +304,33 @@ public sealed class SettingsActivity : Activity
         _bottomNavWrapper = BuildBottomNavigationBar();
         _shellRoot.AddView(_bottomNavWrapper);
 
+        // SetContentView first so DecorView/Window hierarchy exists before attaching Edge-to-Edge WindowInsets listener.
+        SetContentView(_shellRoot);
+
         // Android 15/16 Edge-to-Edge WindowInsets: keep top content clear of status bar/cutout
         // and lift bottom navigation bar cleanly ABOVE Samsung 3-button / gesture bar & IME keyboard.
-        _shellRoot.SetOnApplyWindowInsetsListener(new ShellWindowInsetsListener(this));
-
-        SetContentView(_shellRoot);
+        _windowInsetsListener = new ShellWindowInsetsListener(this);
+        _shellRoot.SetOnApplyWindowInsetsListener(_windowInsetsListener);
         _shellRoot.RequestApplyInsets();
     }
 
     private void ApplySystemBarInsets(int left, int top, int right, int bottom)
     {
+        if (_shellRoot is null || _scrollHost is null || _bottomNavWrapper is null)
+        {
+            return;
+        }
+
+        if (left == _lastInsetLeft && top == _lastInsetTop && right == _lastInsetRight && bottom == _lastInsetBottom)
+        {
+            return;
+        }
+
+        _lastInsetLeft = left;
+        _lastInsetTop = top;
+        _lastInsetRight = right;
+        _lastInsetBottom = bottom;
+
         var outerPad = AndroidUiFactory.DpToPx(this, 16);
         _shellRoot.SetPadding(left, 0, right, 0);
         _scrollHost.SetPadding(outerPad, top + AndroidUiFactory.DpToPx(this, 12), outerPad, AndroidUiFactory.DpToPx(this, 24));
@@ -877,7 +927,7 @@ public sealed class SettingsActivity : Activity
 
         var titleCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
         titleCol.AddView(AndroidUiFactory.CreateTextView(this, "Galaxy Live Subtitle", 19.5f, Color.White, bold: true));
-        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "100% 온디바이스 실시간 번역 자막 · v1.5.0", 12f, AndroidUiFactory.TextSecondary));
+        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "100% 온디바이스 실시간 번역 자막 · v1.5.1", 12f, AndroidUiFactory.TextSecondary));
         contentRow.AddView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
         {
             RightMargin = AndroidUiFactory.DpToPx(this, 8)
@@ -2601,37 +2651,78 @@ public sealed class SettingsActivity : Activity
         return $"{phaseLabel}: {progress.FileName} ({progress.Percentage:0.0}%)";
     }
 
-    private sealed class ShellWindowInsetsListener(SettingsActivity owner) : Java.Lang.Object, View.IOnApplyWindowInsetsListener
+    private sealed class ShellWindowInsetsListener : Java.Lang.Object, View.IOnApplyWindowInsetsListener
     {
-        public WindowInsets OnApplyWindowInsets(View v, WindowInsets insets)
+        private readonly WeakReference<SettingsActivity>? _ownerRef;
+
+        public ShellWindowInsetsListener(SettingsActivity owner)
+            : base()
         {
-            int left;
-            int top;
-            int right;
-            int bottom;
+            _ownerRef = new WeakReference<SettingsActivity>(owner);
+        }
 
-            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        public ShellWindowInsetsListener()
+            : base()
+        {
+        }
+
+        public ShellWindowInsetsListener(IntPtr javaReference, JniHandleOwnership transfer)
+            : base(javaReference, transfer)
+        {
+        }
+
+        public WindowInsets OnApplyWindowInsets(View? v, WindowInsets? insets)
+        {
+            if (insets is null)
             {
-                var bars = insets.GetInsets(
-                    WindowInsets.Type.SystemBars() |
-                    WindowInsets.Type.DisplayCutout() |
-                    WindowInsets.Type.Ime());
-                left = bars.Left;
-                top = bars.Top;
-                right = bars.Right;
-                bottom = bars.Bottom;
+                return insets!;
             }
-            else
+
+            if (_ownerRef is null || !_ownerRef.TryGetTarget(out var owner) || owner.IsDestroyed || owner.IsFinishing)
             {
+                return insets;
+            }
+
+            try
+            {
+                int left;
+                int top;
+                int right;
+                int bottom;
+
+                if (OperatingSystem.IsAndroidVersionAtLeast(30))
+                {
+                    var bars = insets.GetInsets(
+                        WindowInsets.Type.SystemBars() |
+                        WindowInsets.Type.DisplayCutout() |
+                        WindowInsets.Type.Ime());
+                    if (bars is null)
+                    {
+                        return insets;
+                    }
+
+                    left = bars.Left;
+                    top = bars.Top;
+                    right = bars.Right;
+                    bottom = bars.Bottom;
+                }
+                else
+                {
 #pragma warning disable CA1422
-                left = insets.SystemWindowInsetLeft;
-                top = insets.SystemWindowInsetTop;
-                right = insets.SystemWindowInsetRight;
-                bottom = insets.SystemWindowInsetBottom;
+                    left = insets.SystemWindowInsetLeft;
+                    top = insets.SystemWindowInsetTop;
+                    right = insets.SystemWindowInsetRight;
+                    bottom = insets.SystemWindowInsetBottom;
 #pragma warning restore CA1422
+                }
+
+                owner.ApplySystemBarInsets(left, top, right, bottom);
+            }
+            catch (Exception ex)
+            {
+                global::Android.Util.Log.Warn("SettingsActivity", $"OnApplyWindowInsets skipped: {ex.Message}");
             }
 
-            owner.ApplySystemBarInsets(left, top, right, bottom);
             return insets;
         }
     }

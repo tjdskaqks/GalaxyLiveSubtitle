@@ -1,4 +1,5 @@
 using Android.Content;
+using Android.Runtime;
 using Android.Util;
 using GalaxyLiveSubtitle.Android.Platform;
 using GalaxyLiveSubtitle.Core;
@@ -24,6 +25,7 @@ public sealed class SubtitleRuntimeHost
 
     private static readonly Lock SingletonLock = new();
     private static SubtitleRuntimeHost? _instance;
+    private static int _crashLoggerRegistered;
 
     private readonly Lock _stateLock = new();
     private readonly SemaphoreSlim _autoActivateLock = new(1, 1);
@@ -45,6 +47,7 @@ public sealed class SubtitleRuntimeHost
 
         ModelsRootDirectory = Path.Combine(filesDir, "models");
         Directory.CreateDirectory(ModelsRootDirectory);
+        RegisterCrashDiagnosticsOnce(filesDir);
 
         PreferencesStore = new OverlayPreferencesStore(applicationContext);
         DiskSpaceProbe = new AndroidDiskSpaceProbe(applicationContext);
@@ -54,7 +57,18 @@ public sealed class SubtitleRuntimeHost
         _styleSettings = PreferencesStore.LoadStyleSettings();
         _runtimePreferences = PreferencesStore.LoadRuntimePreferences();
         HistoryStore = new SubtitleHistoryStore();
-        var audioManager = applicationContext.GetSystemService(Context.AudioService) as global::Android.Media.AudioManager;
+        global::Android.Media.AudioManager? audioManager = null;
+        try
+        {
+            var rawAudioService = applicationContext.GetSystemService(Context.AudioService);
+            audioManager = rawAudioService as global::Android.Media.AudioManager
+                ?? (rawAudioService is not null ? rawAudioService.JavaCast<global::Android.Media.AudioManager>() : null);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(LogTag, $"AudioManager lookup skipped: {ex.Message}");
+        }
+
         DrmSilenceMonitor = new DrmSilenceMonitor(
             isSystemMediaPlayingProvider: audioManager is not null ? () => audioManager.IsMusicActive : null);
         _broadcastSink = new BroadcastSubtitleSink(OnBroadcastSubtitleChanged);
@@ -71,7 +85,7 @@ public sealed class SubtitleRuntimeHost
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
-        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.5.0");
+        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.5.1");
 
         ModelManager = new ModelManagerService(
             modelsRootDirectory: ModelsRootDirectory,
@@ -448,6 +462,33 @@ public sealed class SubtitleRuntimeHost
         return manifest?.Models
             .FirstOrDefault(m => string.Equals(m.Id, activeMtId, StringComparison.OrdinalIgnoreCase))
             ?.PromptTemplate;
+    }
+
+    private static void RegisterCrashDiagnosticsOnce(string filesDir)
+    {
+        if (Interlocked.Exchange(ref _crashLoggerRegistered, 1) != 0)
+        {
+            return;
+        }
+
+        var crashLogPath = Path.Combine(filesDir, "last_crash.log");
+
+        void PersistCrash(string source, Exception? ex)
+        {
+            try
+            {
+                var summary = $"[{DateTimeOffset.UtcNow:O}] [{source}]\n{ex}\n";
+                Log.Error(LogTag, summary);
+                File.WriteAllText(crashLogPath, summary);
+            }
+            catch
+            {
+                // Best-effort diagnostics only; never throw during unhandled exception handling.
+            }
+        }
+
+        AndroidEnvironment.UnhandledExceptionRaiser += (_, e) => PersistCrash("AndroidEnvironment", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => PersistCrash("AppDomain", e.ExceptionObject as Exception);
     }
 
     private void OnBroadcastSubtitleChanged(SubtitleState state)
