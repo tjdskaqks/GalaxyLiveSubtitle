@@ -17,6 +17,7 @@ using GalaxyLiveSubtitle.Android.Services;
 using GalaxyLiveSubtitle.Core.Audio;
 using GalaxyLiveSubtitle.Core.Inference;
 using GalaxyLiveSubtitle.Core.Models;
+using GalaxyLiveSubtitle.Core.Services;
 using GalaxyLiveSubtitle.Core.Transcript;
 using GalaxyLiveSubtitle.Core.Ui;
 
@@ -35,6 +36,7 @@ namespace GalaxyLiveSubtitle.Android.Activities;
     Label = "@string/app_name",
     MainLauncher = true,
     Exported = true,
+    WindowSoftInputMode = SoftInput.AdjustResize,
     Theme = "@android:style/Theme.DeviceDefault.NoActionBar")]
 public sealed class SettingsActivity : Activity
 {
@@ -42,6 +44,8 @@ public sealed class SettingsActivity : Activity
     private const int RequestCodeSafDocument = 7002;
     private const int RequestCodeExportSrt = 7003;
     private const int RequestCodeExportTxt = 7004;
+    private const int RequestCodeSafExportTree = 7005;
+    private const int RequestCodeSafImportTree = 7006;
     private const int MaxDisplayedHistoryRows = 25;
 
     private const int TabHome = 0;
@@ -68,11 +72,15 @@ public sealed class SettingsActivity : Activity
     private PendingSafImportSession? _pendingSafImport;
     private bool _suppressUiEvents;
     private bool _isBatchPresetInstalling;
+    private bool _isKnoxTransferBusy;
     private int _activeTabIndex = TabHome;
     private ModelCategory? _selectedModelCategoryFilter;
     private PrimaryCtaAction _currentPrimaryCtaAction = PrimaryCtaAction.StartSubtitles;
 
-    // Shell navigation & sticky thumb-zone CTA
+    // Shell navigation & sticky thumb-zone CTA (Edge-to-Edge WindowInsets aware)
+    private LinearLayout _shellRoot = null!;
+    private LinearLayout _scrollHost = null!;
+    private LinearLayout _bottomNavWrapper = null!;
     private ScrollView _contentScrollView = null!;
     private readonly LinearLayout[] _tabPanels = new LinearLayout[4];
     private readonly TextView[] _tabButtons = new TextView[4];
@@ -109,6 +117,11 @@ public sealed class SettingsActivity : Activity
     private TextView _storageStatusText = null!;
     private ProgressBar _storageUsageBar = null!;
     private Button _refreshCatalogButton = null!;
+    private Button _exportModelsButton = null!;
+    private Button _batchImportModelsButton = null!;
+    private Button _singleSafImportButton = null!;
+    private ProgressBar _knoxTransferProgressBar = null!;
+    private TextView _knoxTransferStatusLabel = null!;
     private LinearLayout _presetBundlesContainer = null!;
     private LinearLayout _modelsContainer = null!;
 
@@ -122,6 +135,7 @@ public sealed class SettingsActivity : Activity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        ConfigureDarkSystemBars();
         _host = SubtitleRuntimeHost.GetOrCreate(this);
 
         BuildUi();
@@ -174,6 +188,12 @@ public sealed class SettingsActivity : Activity
             case RequestCodeExportTxt:
                 HandleTranscriptExportResult(resultCode, data, isSrt: false);
                 break;
+            case RequestCodeSafExportTree:
+                HandleSafExportTreeResult(resultCode, data);
+                break;
+            case RequestCodeSafImportTree:
+                HandleSafImportTreeResult(resultCode, data);
+                break;
         }
     }
 
@@ -186,17 +206,40 @@ public sealed class SettingsActivity : Activity
         }
     }
 
+    private void ConfigureDarkSystemBars()
+    {
+        var window = Window;
+        if (window is null)
+        {
+            return;
+        }
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            // Keep white status/navigation bar icons on OLED dark canvas (APPEARANCE_LIGHT_STATUS_BARS=8 | NAVIGATION_BARS=16)
+            window.InsetsController?.SetSystemBarsAppearance(0, 8 | 16);
+        }
+
+        if (!OperatingSystem.IsAndroidVersionAtLeast(35))
+        {
+#pragma warning disable CA1422
+            window.SetStatusBarColor(AndroidUiFactory.CanvasOledBlack);
+            window.SetNavigationBarColor(Color.Rgb(8, 11, 18));
+#pragma warning restore CA1422
+        }
+    }
+
     private void BuildUi()
     {
-        var shell = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        shell.SetBackgroundColor(AndroidUiFactory.CanvasOledBlack);
+        _shellRoot = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        _shellRoot.SetBackgroundColor(AndroidUiFactory.CanvasOledBlack);
 
         _contentScrollView = new ScrollView(this) { FillViewport = true };
         _contentScrollView.SetBackgroundColor(AndroidUiFactory.CanvasOledBlack);
 
-        var scrollHost = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        _scrollHost = new LinearLayout(this) { Orientation = Orientation.Vertical };
         var outerPad = AndroidUiFactory.DpToPx(this, 16);
-        scrollHost.SetPadding(outerPad, AndroidUiFactory.DpToPx(this, 16), outerPad, AndroidUiFactory.DpToPx(this, 24));
+        _scrollHost.SetPadding(outerPad, AndroidUiFactory.DpToPx(this, 16), outerPad, AndroidUiFactory.DpToPx(this, 24));
 
         _tabPanels[TabHome] = BuildHomeTab();
         _tabPanels[TabStyle] = BuildStyleTab();
@@ -205,24 +248,38 @@ public sealed class SettingsActivity : Activity
 
         for (var i = 0; i < _tabPanels.Length; i++)
         {
-            scrollHost.AddView(_tabPanels[i], new LinearLayout.LayoutParams(
+            _scrollHost.AddView(_tabPanels[i], new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MatchParent,
                 ViewGroup.LayoutParams.WrapContent));
         }
 
-        _contentScrollView.AddView(scrollHost);
-        shell.AddView(_contentScrollView, new LinearLayout.LayoutParams(
+        _contentScrollView.AddView(_scrollHost);
+        _shellRoot.AddView(_contentScrollView, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent,
             0,
             1f));
 
         // Sticky Bottom Primary CTA Dock (Thumb Zone — Hoober 2013 / CHI '14 / One UI Interaction Area)
-        shell.AddView(BuildStickyPrimaryCtaDock());
+        _shellRoot.AddView(BuildStickyPrimaryCtaDock());
 
         // Bottom 4-Tab One UI / Material 3 Navigation Bar
-        shell.AddView(BuildBottomNavigationBar());
+        _bottomNavWrapper = BuildBottomNavigationBar();
+        _shellRoot.AddView(_bottomNavWrapper);
 
-        SetContentView(shell);
+        // Android 15/16 Edge-to-Edge WindowInsets: keep top content clear of status bar/cutout
+        // and lift bottom navigation bar cleanly ABOVE Samsung 3-button / gesture bar & IME keyboard.
+        _shellRoot.SetOnApplyWindowInsetsListener(new ShellWindowInsetsListener(this));
+
+        SetContentView(_shellRoot);
+        _shellRoot.RequestApplyInsets();
+    }
+
+    private void ApplySystemBarInsets(int left, int top, int right, int bottom)
+    {
+        var outerPad = AndroidUiFactory.DpToPx(this, 16);
+        _shellRoot.SetPadding(left, 0, right, 0);
+        _scrollHost.SetPadding(outerPad, top + AndroidUiFactory.DpToPx(this, 12), outerPad, AndroidUiFactory.DpToPx(this, 24));
+        _bottomNavWrapper.SetPadding(0, 0, 0, bottom + AndroidUiFactory.DpToPx(this, 6));
     }
 
     private LinearLayout BuildHomeTab()
@@ -473,6 +530,9 @@ public sealed class SettingsActivity : Activity
         });
         tab.AddView(storageCard);
 
+        // Knox Secure Folder & Local Model Transfer Card (High visibility right under storage summary)
+        tab.AddView(BuildKnoxSecureFolderTransferCard());
+
         // Tier 1: Plain-Language Scenario Recommendation Bundles (Kocielnik CHI '19 / Amershi CHI '19 G2/G11)
         var presetsCard = AndroidUiFactory.CreateSectionCard(this);
         presetsCard.AddView(AndroidUiFactory.CreateSectionHeader(this, "시나리오별 추천 조합 (원터치 설치)"));
@@ -693,7 +753,7 @@ public sealed class SettingsActivity : Activity
 
         var titleCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
         titleCol.AddView(AndroidUiFactory.CreateTextView(this, "Galaxy Live Subtitle", 19.5f, Color.White, bold: true));
-        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "100% 온디바이스 실시간 번역 자막 · v1.4.0", 12f, AndroidUiFactory.TextSecondary));
+        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "100% 온디바이스 실시간 번역 자막 · v1.4.1", 12f, AndroidUiFactory.TextSecondary));
         contentRow.AddView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
         {
             RightMargin = AndroidUiFactory.DpToPx(this, 8)
@@ -1251,10 +1311,379 @@ public sealed class SettingsActivity : Activity
             var denom = Math.Max(1L, installedBytes + freeBytes);
             var ratio = (int)Math.Clamp(Math.Round((installedBytes * 100.0) / denom), 0, 100);
             _storageUsageBar.Progress = ratio;
+            UpdateKnoxTransferButtonsState();
         }
         catch (Exception ex)
         {
             _storageStatusText.Text = $"저장 공간 조회 실패: {ex.Message}";
+        }
+    }
+
+    private LinearLayout BuildKnoxSecureFolderTransferCard()
+    {
+        var card = AndroidUiFactory.CreateSectionCard(this);
+        card.AddView(AndroidUiFactory.CreateHeaderRow(
+            this,
+            AndroidUiFactory.CreateSectionHeader(this, "Knox 보안 폴더 · 로컬 모델 이동"),
+            AndroidUiFactory.CreatePillBadge(this, "SAF 지원", Color.Rgb(30, 58, 138), Color.Rgb(191, 219, 254))));
+
+        var guideText = AndroidUiFactory.CreateTextView(
+            this,
+            "중복 다운로드 없이 일반 프로필 ↔ 보안 폴더로 모델을 옮길 수 있습니다.\n1) [보안 폴더용 내보내기]로 공유 폴더(예: Download)에 복사\n2) 삼성 '내 파일'에서 해당 폴더를 보안 폴더로 이동\n3) 보안 폴더 앱에서 [폴더 일괄 임포트]로 한 번에 가져오기",
+            12f,
+            AndroidUiFactory.TextSecondary);
+        guideText.SetPadding(0, AndroidUiFactory.DpToPx(this, 6), 0, AndroidUiFactory.DpToPx(this, 10));
+        card.AddView(guideText);
+
+        _knoxTransferProgressBar = new ProgressBar(this, null, global::Android.Resource.Attribute.ProgressBarStyleHorizontal)
+        {
+            Max = 100,
+            Progress = 0,
+            Visibility = ViewStates.Gone
+        };
+        _knoxTransferStatusLabel = AndroidUiFactory.CreateTextView(
+            this,
+            string.Empty,
+            12f,
+            Color.Rgb(253, 230, 138));
+        _knoxTransferStatusLabel.Visibility = ViewStates.Gone;
+        _knoxTransferStatusLabel.SetPadding(0, AndroidUiFactory.DpToPx(this, 4), 0, AndroidUiFactory.DpToPx(this, 8));
+        card.AddView(_knoxTransferProgressBar);
+        card.AddView(_knoxTransferStatusLabel);
+
+        _exportModelsButton = AndroidUiFactory.CreateActionButton(this, "보안 폴더용 내보내기", Color.Rgb(14, 116, 144), compact: true);
+        _exportModelsButton.Click += (_, _) =>
+        {
+            AndroidUiFactory.PerformSemanticHaptic(_exportModelsButton, SemanticHapticType.Confirm);
+            LaunchSafExportTreePicker();
+        };
+
+        _batchImportModelsButton = AndroidUiFactory.CreateActionButton(this, "폴더 일괄 임포트", Color.Rgb(5, 150, 105), compact: true);
+        _batchImportModelsButton.Click += (_, _) =>
+        {
+            AndroidUiFactory.PerformSemanticHaptic(_batchImportModelsButton, SemanticHapticType.Confirm);
+            LaunchSafImportTreePicker();
+        };
+        card.AddView(AndroidUiFactory.CreateTwoColumnRow(this, _exportModelsButton, _batchImportModelsButton));
+
+        _singleSafImportButton = AndroidUiFactory.CreateActionButton(this, "단일 모델 파일 직접 선택 임포트 (SAF)", Color.Rgb(51, 65, 85), compact: true);
+        _singleSafImportButton.Click += (_, _) => ShowSingleModelSafPickerDialog();
+        card.AddView(_singleSafImportButton, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent)
+        {
+            TopMargin = AndroidUiFactory.DpToPx(this, 8)
+        });
+
+        return card;
+    }
+
+    private void UpdateKnoxTransferButtonsState()
+    {
+        var installedCount = _installedModels.Count;
+        var busy = _isKnoxTransferBusy || _isBatchPresetInstalling || _activeDownloads.Count > 0;
+        _exportModelsButton.Text = installedCount > 0
+            ? $"보안 폴더용 내보내기 ({installedCount}개)"
+            : "보안 폴더용 내보내기";
+        AndroidUiFactory.ApplyButtonEnabledState(_exportModelsButton, !busy && installedCount > 0);
+        AndroidUiFactory.ApplyButtonEnabledState(_batchImportModelsButton, !busy && _manifest is not null);
+        AndroidUiFactory.ApplyButtonEnabledState(_singleSafImportButton, !busy && _manifest is not null);
+    }
+
+    private void LaunchSafExportTreePicker()
+    {
+        if (_installedModels.Count == 0)
+        {
+            Toast.MakeText(this, "내보낼 설치된 모델이 없습니다. 먼저 모델을 다운로드해 주세요.", ToastLength.Short)?.Show();
+            return;
+        }
+
+        Toast.MakeText(this, "모델을 복사할 공유 폴더(예: Download 내 새 폴더)를 선택해 주세요.", ToastLength.Long)?.Show();
+        var intent = new Intent(Intent.ActionOpenDocumentTree);
+        intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission);
+#pragma warning disable CA1422
+        StartActivityForResult(intent, RequestCodeSafExportTree);
+#pragma warning restore CA1422
+    }
+
+    private void LaunchSafImportTreePicker()
+    {
+        if (_manifest is null || _manifest.Models.Count == 0)
+        {
+            Toast.MakeText(this, "모델 카탈로그를 불러오는 중입니다. 잠시 후 다시 시도해 주세요.", ToastLength.Short)?.Show();
+            return;
+        }
+
+        Toast.MakeText(this, "모델 파일(.onnx/.gguf/tokens.txt)이 들어 있는 폴더를 선택해 주세요.", ToastLength.Long)?.Show();
+        var intent = new Intent(Intent.ActionOpenDocumentTree);
+        intent.AddFlags(ActivityFlags.GrantReadUriPermission);
+#pragma warning disable CA1422
+        StartActivityForResult(intent, RequestCodeSafImportTree);
+#pragma warning restore CA1422
+    }
+
+    private void ShowSingleModelSafPickerDialog()
+    {
+        if (_manifest is null || _manifest.Models.Count == 0)
+        {
+            Toast.MakeText(this, "모델 카탈로그를 불러오는 중입니다.", ToastLength.Short)?.Show();
+            return;
+        }
+
+        var models = _manifest.Models;
+        var labels = models
+            .Select(m => $"[{m.Category}] {m.DisplayName} ({FormatBytes(m.TotalRequiredBytes)})")
+            .ToArray();
+
+        new AlertDialog.Builder(this)
+            .SetTitle("로컬/보안 폴더에서 임포트할 모델 선택")!
+            .SetItems(labels, (_, e) =>
+            {
+                if (e.Which >= 0 && e.Which < models.Count)
+                {
+                    StartSafImportFlow(models[e.Which]);
+                }
+            })!
+            .SetNegativeButton("취소", (_, _) => { })!
+            .Show();
+    }
+
+    private void HandleSafExportTreeResult(Result resultCode, Intent? data)
+    {
+        var treeUri = resultCode == Result.Ok ? data?.Data : null;
+        if (treeUri is null)
+        {
+            Toast.MakeText(this, "모델 내보내기가 취소되었습니다.", ToastLength.Short)?.Show();
+            return;
+        }
+
+        _ = ExportInstalledModelsToTreeAsync(treeUri);
+    }
+
+    private async Task ExportInstalledModelsToTreeAsync(global::Android.Net.Uri treeUri)
+    {
+        if (_isKnoxTransferBusy)
+        {
+            return;
+        }
+
+        var plan = SafTransferCoordinator.BuildExportPlan(_installedModels);
+        if (plan.Files.Count == 0)
+        {
+            Toast.MakeText(this, "복사할 모델 파일이 디스크에 없습니다.", ToastLength.Short)?.Show();
+            return;
+        }
+
+        _isKnoxTransferBusy = true;
+        RunOnUiThread(() =>
+        {
+            UpdateKnoxTransferButtonsState();
+            _knoxTransferProgressBar.Visibility = ViewStates.Visible;
+            _knoxTransferProgressBar.Progress = 0;
+            _knoxTransferStatusLabel.Visibility = ViewStates.Visible;
+            _knoxTransferStatusLabel.Text = $"대상 폴더 스캔 중... (총 {plan.Files.Count}개 파일 · {FormatBytes(plan.TotalBytes)})";
+        });
+
+        try
+        {
+            var existingChildren = await Task.Run(() => AndroidSafStreamSource.ListTreeChildren(this, treeUri)).ConfigureAwait(false);
+            for (var i = 0; i < plan.Files.Count; i++)
+            {
+                var entry = plan.Files[i];
+                var stepIndex = i + 1;
+                var percent = (int)Math.Round((i * 100.0) / plan.Files.Count);
+                RunOnUiThread(() =>
+                {
+                    _knoxTransferProgressBar.Progress = percent;
+                    _knoxTransferStatusLabel.Text = $"내보내는 중 ({stepIndex}/{plan.Files.Count}): {entry.FileName} ({FormatBytes(entry.SizeBytes)})";
+                });
+
+                await AndroidSafStreamSource.ExportFileToTreeAsync(
+                    this,
+                    treeUri,
+                    existingChildren,
+                    entry.FileName,
+                    entry.SourcePath).ConfigureAwait(false);
+            }
+
+            RunOnUiThread(() =>
+            {
+                _knoxTransferProgressBar.Progress = 100;
+                _knoxTransferStatusLabel.Text = $"내보내기 완료: {plan.ModelCount}개 모델 ({plan.Files.Count}개 파일 · {FormatBytes(plan.TotalBytes)})";
+                new AlertDialog.Builder(this)
+                    .SetTitle("보안 폴더용 내보내기 완료")!
+                    .SetMessage($"설치된 모델 {plan.ModelCount}개(총 {plan.Files.Count}개 파일, {FormatBytes(plan.TotalBytes)})를 선택한 폴더에 복사했습니다.\n\n다음 단계:\n1. 삼성 '내 파일' 앱에서 해당 폴더를 '보안 폴더로 이동/복사'하세요.\n2. 보안 폴더 안의 GalaxyLiveSubtitle 앱 → [모델] 탭 → [폴더 일괄 임포트]로 해당 폴더를 선택하면 재다운로드 없이 즉시 적용됩니다.")!
+                    .SetPositiveButton("확인", (_, _) => { })!
+                    .Show();
+            });
+        }
+        catch (Exception ex)
+        {
+            RunOnUiThread(() =>
+            {
+                _knoxTransferStatusLabel.Text = $"내보내기 실패: {ex.Message}";
+                Toast.MakeText(this, $"모델 내보내기 실패: {ex.Message}", ToastLength.Long)?.Show();
+            });
+        }
+        finally
+        {
+            _isKnoxTransferBusy = false;
+            RunOnUiThread(UpdateKnoxTransferButtonsState);
+        }
+    }
+
+    private void HandleSafImportTreeResult(Result resultCode, Intent? data)
+    {
+        var treeUri = resultCode == Result.Ok ? data?.Data : null;
+        if (treeUri is null)
+        {
+            Toast.MakeText(this, "폴더 일괄 임포트가 취소되었습니다.", ToastLength.Short)?.Show();
+            return;
+        }
+
+        _ = BatchImportModelsFromTreeAsync(treeUri);
+    }
+
+    private async Task BatchImportModelsFromTreeAsync(global::Android.Net.Uri treeUri)
+    {
+        if (_isKnoxTransferBusy || _manifest is null)
+        {
+            return;
+        }
+
+        _isKnoxTransferBusy = true;
+        RunOnUiThread(() =>
+        {
+            UpdateKnoxTransferButtonsState();
+            _knoxTransferProgressBar.Visibility = ViewStates.Visible;
+            _knoxTransferProgressBar.Progress = 0;
+            _knoxTransferStatusLabel.Visibility = ViewStates.Visible;
+            _knoxTransferStatusLabel.Text = "선택한 폴더에서 AI 모델 파일을 찾는 중...";
+        });
+
+        try
+        {
+            var children = await Task.Run(() => AndroidSafStreamSource.ListTreeChildren(this, treeUri)).ConfigureAwait(false);
+            var fileNameToUri = children.ToDictionary(
+                static kv => kv.Key,
+                static kv => kv.Value.ToString() ?? string.Empty,
+                StringComparer.OrdinalIgnoreCase);
+
+            var matchResult = SafTransferCoordinator.MatchImportableModels(_manifest.Models, fileNameToUri);
+            if (matchResult.MatchedModels.Count == 0)
+            {
+                var missingNote = matchResult.IncompleteModels.Count > 0
+                    ? "\n\n동반 파일 누락:\n" + string.Join("\n", matchResult.IncompleteModels.Select(m => $"• {m.Descriptor.DisplayName}: {string.Join(", ", m.MissingFileNames)}"))
+                    : string.Empty;
+
+                RunOnUiThread(() =>
+                {
+                    _knoxTransferProgressBar.Visibility = ViewStates.Gone;
+                    _knoxTransferStatusLabel.Text = "일치하는 모델 파일을 찾지 못했습니다.";
+                    new AlertDialog.Builder(this)
+                        .SetTitle("가져올 모델을 찾지 못했습니다")!
+                        .SetMessage($"선택한 폴더(파일 {children.Count}개)에 카탈로그와 일치하는 완전한 모델 세트가 없습니다.{missingNote}")!
+                        .SetPositiveButton("확인", (_, _) => { })!
+                        .Show();
+                });
+                return;
+            }
+
+            var importedNames = new List<string>();
+            var failedNotes = new List<string>();
+
+            for (var i = 0; i < matchResult.MatchedModels.Count; i++)
+            {
+                var match = matchResult.MatchedModels[i];
+                var stepIndex = i + 1;
+                var totalModels = matchResult.MatchedModels.Count;
+                RunOnUiThread(() =>
+                {
+                    _knoxTransferProgressBar.Progress = (int)Math.Round((i * 100.0) / totalModels);
+                    _knoxTransferStatusLabel.Text = $"SHA-256 검증 임포트 중 ({stepIndex}/{totalModels}): {match.Descriptor.DisplayName}";
+                });
+
+                try
+                {
+                    var progress = new Progress<DownloadProgress>(p =>
+                    {
+                        RunOnUiThread(() =>
+                        {
+                            var overall = ((i + (p.Percentage / 100.0)) * 100.0) / totalModels;
+                            _knoxTransferProgressBar.Progress = Math.Clamp((int)Math.Round(overall), 0, 100);
+                            _knoxTransferStatusLabel.Text = $"({stepIndex}/{totalModels}) {FormatProgressText(p)}";
+                        });
+                    });
+
+                    await _host.ModelManager.ImportModelFromSafAsync(
+                        match.Descriptor,
+                        match.PrimaryUri,
+                        match.CompanionUris.Count > 0 ? match.CompanionUris : null,
+                        progress).ConfigureAwait(false);
+                    importedNames.Add(match.Descriptor.DisplayName);
+                }
+                catch (Exception ex)
+                {
+                    failedNotes.Add($"• {match.Descriptor.DisplayName}: {FormatTransferError(ex)}");
+                }
+            }
+
+            _installedModels = await _host.RefreshInstalledModelsSnapshotAsync().ConfigureAwait(false);
+            await _host.TryAutoActivateInstalledModelsAsync().ConfigureAwait(false);
+
+            RunOnUiThread(() =>
+            {
+                _knoxTransferProgressBar.Progress = 100;
+                _knoxTransferStatusLabel.Text = $"일괄 임포트 완료: {importedNames.Count}개 성공";
+                RefreshStorageSummary();
+                RefreshReadinessAndRuntimeViews();
+                RenderPresetBundles();
+                RenderModelCards();
+
+                var sb = new StringBuilder();
+                sb.AppendLine($"성공적으로 가져온 모델 ({importedNames.Count}개):");
+                foreach (var name in importedNames)
+                {
+                    sb.AppendLine($"✓ {name}");
+                }
+
+                if (matchResult.IncompleteModels.Count > 0)
+                {
+                    sb.AppendLine("\n동반 파일 누락으로 건너뛴 모델:");
+                    foreach (var inc in matchResult.IncompleteModels)
+                    {
+                        sb.AppendLine($"• {inc.Descriptor.DisplayName} (누락: {string.Join(", ", inc.MissingFileNames)})");
+                    }
+                }
+
+                if (failedNotes.Count > 0)
+                {
+                    sb.AppendLine("\n실패한 모델:");
+                    foreach (var fail in failedNotes)
+                    {
+                        sb.AppendLine(fail);
+                    }
+                }
+
+                new AlertDialog.Builder(this)
+                    .SetTitle("보안 폴더 · 로컬 일괄 임포트 결과")!
+                    .SetMessage(sb.ToString().TrimEnd())!
+                    .SetPositiveButton("확인", (_, _) => { })!
+                    .Show();
+            });
+        }
+        catch (Exception ex)
+        {
+            RunOnUiThread(() =>
+            {
+                _knoxTransferStatusLabel.Text = $"일괄 임포트 실패: {ex.Message}";
+                Toast.MakeText(this, $"폴더 일괄 임포트 실패: {ex.Message}", ToastLength.Long)?.Show();
+            });
+        }
+        finally
+        {
+            _isKnoxTransferBusy = false;
+            RunOnUiThread(UpdateKnoxTransferButtonsState);
         }
     }
 
@@ -2024,6 +2453,41 @@ public sealed class SettingsActivity : Activity
         };
 
         return $"{phaseLabel}: {progress.FileName} ({progress.Percentage:0.0}%)";
+    }
+
+    private sealed class ShellWindowInsetsListener(SettingsActivity owner) : Java.Lang.Object, View.IOnApplyWindowInsetsListener
+    {
+        public WindowInsets OnApplyWindowInsets(View v, WindowInsets insets)
+        {
+            int left;
+            int top;
+            int right;
+            int bottom;
+
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                var bars = insets.GetInsets(
+                    WindowInsets.Type.SystemBars() |
+                    WindowInsets.Type.DisplayCutout() |
+                    WindowInsets.Type.Ime());
+                left = bars.Left;
+                top = bars.Top;
+                right = bars.Right;
+                bottom = bars.Bottom;
+            }
+            else
+            {
+#pragma warning disable CA1422
+                left = insets.SystemWindowInsetLeft;
+                top = insets.SystemWindowInsetTop;
+                right = insets.SystemWindowInsetRight;
+                bottom = insets.SystemWindowInsetBottom;
+#pragma warning restore CA1422
+            }
+
+            owner.ApplySystemBarInsets(left, top, right, bottom);
+            return insets;
+        }
     }
 
     private sealed class PendingSafImportSession(ModelDescriptor descriptor)

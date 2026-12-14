@@ -696,6 +696,29 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         var statusBarPx = ResolveSystemBarHeightPx("status_bar_height", fallbackDp: 28);
         var navBarPx = ResolveSystemBarHeightPx("navigation_bar_height", fallbackDp: 40);
 
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            try
+            {
+                var metrics = _windowManager.CurrentWindowMetrics;
+                var bounds = metrics.Bounds;
+                if (bounds.Width() > 0 && bounds.Height() > 0)
+                {
+                    width = bounds.Width();
+                    height = bounds.Height();
+                }
+
+                var insets = metrics.WindowInsets.GetInsets(
+                    WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout());
+                statusBarPx = Math.Max(statusBarPx, insets.Top);
+                navBarPx = Math.Max(navBarPx, insets.Bottom);
+            }
+            catch
+            {
+                // Fall back to DisplayMetrics + dimen resource estimates.
+            }
+        }
+
         return OverlaySafeZoneCalculator.CalculateLayout(
             screenWidthPx: width,
             screenHeightPx: height,

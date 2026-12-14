@@ -69,7 +69,7 @@ public sealed class SubtitleRuntimeHost
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
-        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.4.0");
+        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.4.1");
 
         ModelManager = new ModelManagerService(
             modelsRootDirectory: ModelsRootDirectory,

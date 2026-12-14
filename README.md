@@ -14,14 +14,14 @@
 ![.NET 11 / C# 14](https://img.shields.io/badge/.NET_11_%2F_C%23_14-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 ![Android ARM64](https://img.shields.io/badge/Android_ARM64-Galaxy_Flagship-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![100% On-Device](https://img.shields.io/badge/Inference-100%25_On--Device-0A7E8C?style=flat-square)
-![260 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-260%2F260_Passing-2EA043?style=flat-square)
-![GitHub Release v1.4.0](https://img.shields.io/badge/Release-v1.4.0-1F6FEB?style=flat-square&logo=github)
+![262 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-262%2F262_Passing-2EA043?style=flat-square)
+![GitHub Release v1.4.1](https://img.shields.io/badge/Release-v1.4.1-1F6FEB?style=flat-square&logo=github)
 
 ---
 
 ## 핵심 특징 & 경쟁 앱 대비 강점
 
-| 영역 | GalaxyLiveSubtitle v1.4.0 | 일반 클라우드/번역 자막 앱 |
+| 영역 | GalaxyLiveSubtitle v1.4.1 | 일반 클라우드/번역 자막 앱 |
 | --- | --- | --- |
 | **학술 논문·One UI 기반 모바일 UX** | **CHI '14·Hoober 엄지 도달 존** 기반 **Samsung One UI 4탭 + 하단 고정 동적 CTA 도크**, OLED True Black(`#000000`) Focus Block 카드, **WYSIWYG 라이브 자막 프리뷰**, **시나리오별 추천 3종 원터치 설치**, `≥48dp` 터치 타깃 & 시맨틱 햅틱 | 끝없는 단일 설정 스크롤, 원시 ML 용어 나열, 회색 비활성 버튼 벽 |
 | **자막 HCI & 숏폼 Safe-Zone 오버레이** | **Romero-Ortells (2026) 번역 한국어 상단 계층**, **WCAG 2.2 AAA 스크림/진짜 외곽선 4종 테마**, **9:16 릴스·쇼츠 Safe-Zone(하단 24% · 우측 레일 회피)**, **BBC §21.5 스트리밍 좌측 정렬 안티지터** & **CHI '23 140ms 페이드 스무딩** | 릴스 좋아요/댓글 버튼과 자막 겹침, 토큰 추가마다 좌우 흔들림, 가독성 저하 |
@@ -120,7 +120,7 @@ flowchart LR
 ## 설치 및 사용 가이드 (Samsung Galaxy)
 
 ### 1. APK 설치
-1. [GitHub Releases (`v1.4.0`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.4.0)에서 `GalaxyLiveSubtitle-v1.4.0-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
+1. [GitHub Releases (`v1.4.1`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.4.1)에서 `GalaxyLiveSubtitle-v1.4.1-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
 2. 필요 시 `SHA256SUMS.txt`로 APK 무결성을 확인합니다.
 
 ### 2. 필수 권한 허용
@@ -131,8 +131,8 @@ flowchart LR
 ### 3. 모델 준비 (직접 다운로드 또는 Samsung Knox 보안 폴더 SAF 임포트)
 - **온라인 다운로드**: 앱 내 `모델 매니저`에서 기본 3종(`silero-vad-int8`, `whisper-large-v3-turbo-int8`, `hy-mt1.5-1.8b-q6_k`)을 원터치로 다운로드하면 SHA-256 검증 후 자동 활성화됩니다. (초저지연 우선 시 `sense-voice-small-int8` + `qwen3.5-0.8b-q4_0` 조합 권장)
 - **한국어 릴스/쇼츠 권장 설정**: 언어 힌트를 `한국어(ko)`로 고정하고 STT 모델을 `Whisper Large-v3 Turbo (INT8)`로 활성화하면 번역 단계를 생략하고 강한 BGM 환경에서도 높은 한국어 자막 정확도를 얻을 수 있습니다.
-- **Samsung Knox 보안 폴더 / 오프라인 SAF 로컬 임포트**:
-  - 네트워크가 차단된 환경이나 Knox 보안 폴더 내부에서는 PC 등에서 미리 내려받은 `.onnx`, `tokens.txt`, `.gguf` 파일을 Android 파일 선택기(SAF, `ACTION_OPEN_DOCUMENT`)로 선택해 앱 전용 내부 저장소로 바로 임포트할 수 있습니다 (`MANAGE_EXTERNAL_STORAGE` 권한 불필요).
+- **Samsung Knox 보안 폴더 / 오프라인 SAF 내보내기 & 일괄 임포트**:
+  - 일반 프로필 앱의 **`모델` 탭 → `Knox 보안 폴더 · 로컬 모델 이동` 카드**에서 **`[보안 폴더용 내보내기]`**로 이미 받은 모델을 공유 폴더(예: `Download`)에 복사 → 삼성 `내 파일` 앱에서 해당 폴더를 보안 폴더로 이동 → 보안 폴더 앱에서 **`[폴더 일괄 임포트]`**로 폴더를 선택하면 SHA-256 검증 후 모든 모델을 중복 다운로드 없이 한 번에 가져오고 자동 활성화합니다 (`MANAGE_EXTERNAL_STORAGE` 권한 불필요).
 
 ### 4. 퀵 타일 실행 & 오버레이 제어
 - 갤럭시 상단 **빠른 설정창(Quick Settings)** 편집에서 **실시간 자막(GalaxyLiveSubtitle)** 타일을 추가하면 어느 앱에서든 원탭으로 자막을 켜고 끌 수 있습니다.
@@ -153,7 +153,7 @@ cd GalaxyLiveSubtitle
 # 2. .NET 11 / JDK 21 / Android SDK 환경 변수 주입 (PowerShell 5.1+)
 . .\scripts\use-env.ps1
 
-# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (260개 테스트)
+# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (262개 테스트)
 dotnet test tests/GalaxyLiveSubtitle.Tests/GalaxyLiveSubtitle.Tests.csproj --nologo
 
 # 4. Release 솔루션 빌드 + 서명된 Android ARM64 APK / AAB 패키징
@@ -195,7 +195,7 @@ GalaxyLiveSubtitle/
 │       ├── Runtime/                             # SubtitleRuntimeHost (화면 꺼짐 자동 일시정지 & 라이프사이클)
 │       └── Services/                            # AudioCaptureForegroundService, SubtitleTileService (퀵 타일)
 └── tests/
-    └── GalaxyLiveSubtitle.Tests/                # 260개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
+    └── GalaxyLiveSubtitle.Tests/                # 262개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
 ```
 
 ### 참고 문서

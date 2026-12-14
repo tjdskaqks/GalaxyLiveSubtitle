@@ -5,8 +5,8 @@
     <SupportedOSPlatformVersion>29.0</SupportedOSPlatformVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <ApplicationId>com.galaxylivesubtitle.app</ApplicationId>
-    <ApplicationVersion>5</ApplicationVersion>
-    <ApplicationDisplayVersion>1.4.0</ApplicationDisplayVersion>
+    <ApplicationVersion>6</ApplicationVersion>
+    <ApplicationDisplayVersion>1.4.1</ApplicationDisplayVersion>
     <RootNamespace>GalaxyLiveSubtitle.Android</RootNamespace>
     <AssemblyName>GalaxyLiveSubtitle.Android</AssemblyName>
 
