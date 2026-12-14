@@ -17,7 +17,7 @@ public sealed class ManifestResourceSmokeTests
         var manifest = ModelManifestParser.Parse(json);
 
         Assert.Equal("1.0", manifest.SchemaVersion);
-        Assert.Equal(12, manifest.Models.Count);
+        Assert.Equal(14, manifest.Models.Count);
 
         var categories = manifest.Models.Select(static m => m.Category).ToHashSet();
         Assert.Contains(ModelCategory.Vad, categories);
@@ -45,7 +45,9 @@ public sealed class ManifestResourceSmokeTests
             "hy-mt1.5-1.8b-q4_k_m",
             "qwen3.5-2b-q6_k",
             "qwen3.5-0.8b-q4_0",
-            "exaone-4.0-1.2b-q8_0"
+            "exaone-4.0-1.2b-q8_0",
+            "kanana-2-o-1.3b-q8_0",
+            "kanana-2-o-1.3b-q5_k_m"
         ];
         foreach (var id in expectedIds)
         {
@@ -66,6 +68,9 @@ public sealed class ManifestResourceSmokeTests
         Assert.Contains("<think>\n\n</think>", byId["qwen3.5-2b-q6_k"].PromptTemplate);
         Assert.Contains("[|system|]", byId["exaone-4.0-1.2b-q8_0"].PromptTemplate);
         Assert.Contains("[|endofturn|]", byId["exaone-4.0-1.2b-q8_0"].PromptTemplate);
+        Assert.Contains("<think>\n\n</think>\n\n", byId["kanana-2-o-1.3b-q8_0"].PromptTemplate);
+        Assert.Contains("Kanana", byId["kanana-2-o-1.3b-q8_0"].DisplayName);
+        Assert.Contains("<think>\n\n</think>\n\n", byId["kanana-2-o-1.3b-q5_k_m"].PromptTemplate);
 
         foreach (var model in manifest.Models.Where(static m => m.Category == ModelCategory.Mt))
         {

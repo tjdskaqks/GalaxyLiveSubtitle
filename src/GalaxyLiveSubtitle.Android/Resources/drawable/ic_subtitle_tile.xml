@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <!-- Crisp monochrome Quick Settings tile & notification icon: live audio wave + dual subtitle bars -->
+  <path
+      android:fillColor="#FFFFFF"
+      android:pathData="M4,4 C2.9,4 2,4.9 2,6 L2,18 C2,19.1 2.9,20 4,20 L20,20 C21.1,20 22,19.1 22,18 L22,6 C22,4.9 21.1,4 20,4 Z M4,6 L20,6 L20,18 L4,18 Z" />
+  <!-- Acoustic wave top center -->
+  <path
+      android:fillColor="#FFFFFF"
+      android:pathData="M7.5,8.5 L9,8.5 L9,11.5 L7.5,11.5 Z M11.25,7.2 L12.75,7.2 L12.75,12.2 L11.25,12.2 Z M15,8.5 L16.5,8.5 L16.5,11.5 L15,11.5 Z" />
+  <!-- Dual subtitle lines -->
+  <path
+      android:fillColor="#FFFFFF"
+      android:pathData="M6,13.4 L18,13.4 L18,14.9 L6,14.9 Z M8,15.8 L16,15.8 L16,17.1 L8,17.1 Z" />
+</vector>

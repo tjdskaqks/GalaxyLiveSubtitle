@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "updatedAt": "2026-12-14T12:00:00Z",
+  "updatedAt": "2026-12-14T13:00:00Z",
   "models": [
     {
       "id": "silero-vad-int8",
@@ -251,6 +251,42 @@
       "supportedLanguages": ["en", "ko"],
       "companionFiles": [],
       "promptTemplate": "[|system|]\nYou are a real-time video subtitle translator. Translate the spoken {source_lang} line into natural, concise Korean subtitles. Output ONLY the Korean translation.\n{context_block}[|endofturn|]\n[|user|]\n{source_text}\n[|endofturn|]\n[|assistant|]\n<thought>\n\n</thought>\n"
+    },
+    {
+      "id": "kanana-2-o-1.3b-q8_0",
+      "name": "Kakao Kanana-2-o 1.3B (Q8_0 · 카카오 최신 한국어 특화)",
+      "category": "mt",
+      "engineType": "LlamaCpp",
+      "version": "2.0-o-q8_0",
+      "fileName": "kanana-2-o-1.3b-Q8_0.gguf",
+      "downloadUrl": "https://huggingface.co/Xylolabs/kanana-2-o-1.3b-GGUF/resolve/main/kanana-2-o-1.3b-Q8_0.gguf",
+      "sizeBytes": 1552336096,
+      "sha256": "37deebc0a6be19d304cad7ba7411d9179286adc8a9483eb6023dd517ee85ab86",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 32,
+      "minRamMb": 2560,
+      "description": "카카오 2026-12 공개 Kanana-2-o 1.3B 텍스트 디코더 (Q8_0, BF16 대비 98.2% 일치 · 한/영 구어체 최상위 · Powered by Kanana / Kanana Open License)",
+      "supportedLanguages": ["en", "ko"],
+      "companionFiles": [],
+      "promptTemplate": "<|im_start|>system\nYou are a real-time video subtitle translator. Translate the spoken {source_lang} line into natural, concise Korean subtitles. Output ONLY the Korean translation with no explanations.\n{context_block}<|im_end|>\n<|im_start|>user\n{source_text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    },
+    {
+      "id": "kanana-2-o-1.3b-q5_k_m",
+      "name": "Kakao Kanana-2-o 1.3B (Q5_K_M · 카카오 경량 고속)",
+      "category": "mt",
+      "engineType": "LlamaCpp",
+      "version": "2.0-o-q5_k_m",
+      "fileName": "kanana-2-o-1.3b-Q5_K_M.gguf",
+      "downloadUrl": "https://huggingface.co/Xylolabs/kanana-2-o-1.3b-GGUF/resolve/main/kanana-2-o-1.3b-Q5_K_M.gguf",
+      "sizeBytes": 1082696192,
+      "sha256": "b76826fd7e0e0b35531fc258fe37bd18313edc7d22785e654f319d19a481fbf6",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 32,
+      "minRamMb": 2048,
+      "description": "카카오 Kanana-2-o 1.3B OBS+GPTQ Q5_K_M 경량 빌드 (1.01 GiB · 4-bit 손실 회피 권장 티어 · Powered by Kanana / Kanana Open License)",
+      "supportedLanguages": ["en", "ko"],
+      "companionFiles": [],
+      "promptTemplate": "<|im_start|>system\nYou are a real-time video subtitle translator. Translate the spoken {source_lang} line into natural, concise Korean subtitles. Output ONLY the Korean translation with no explanations.\n{context_block}<|im_end|>\n<|im_start|>user\n{source_text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
     }
   ]
 }

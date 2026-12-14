@@ -170,6 +170,41 @@ public sealed class NativeEngineAdaptersTests
         Assert.Equal(hyP1, hyP2);
         Assert.Contains("<｜hy_User｜>", hyP1);
         Assert.Contains("Watch out!", hyU2);
+
+        // Kakao Kanana-2-o-1.3b official no_think ChatML template
+        const string kananaTemplate =
+            "<|im_start|>system\nYou are a real-time video subtitle translator. Translate the spoken {source_lang} line into natural, concise Korean subtitles. Output ONLY the Korean translation with no explanations.\n{context_block}<|im_end|>\n<|im_start|>user\n{source_text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+        var kananaTurn1 = kananaTemplate
+            .Replace("{source_lang}", "English")
+            .Replace("{context_block}", string.Empty)
+            .Replace("{source_text}", "Good morning.");
+        var kananaTurn2 = kananaTemplate
+            .Replace("{source_lang}", "English")
+            .Replace("{context_block}", "Recent subtitle context:\n- Good morning. => 좋은 아침이에요.\n")
+            .Replace("{source_text}", "Let's go.");
+
+        var (kanP1, kanU1) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(kananaTurn1);
+        var (kanP2, kanU2) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(kananaTurn2);
+        Assert.Equal(kanP1, kanP2);
+        Assert.Contains("<|im_start|>system", kanP1);
+        Assert.Contains("<think>\n\n</think>\n\n", kanU1);
+        Assert.Contains("Let's go.", kanU2);
+    }
+
+    [Fact]
+    public void StreamingAntiPromptFilter_BlocksKananaEndOfTextPadToken()
+    {
+        Assert.Contains("<|end_of_text|>", LlamaTranslationOptions.DefaultAntiPrompts);
+
+        var filter = new StreamingAntiPromptFilter(LlamaTranslationOptions.DefaultAntiPrompts);
+        var emitted1 = filter.Append("좋은 아침이에요<|end_of", out var stopped1);
+        Assert.False(stopped1);
+        Assert.Equal("좋은 아침이에요", emitted1);
+
+        var emitted2 = filter.Append("_text|>extra", out var stopped2);
+        Assert.True(stopped2);
+        Assert.Equal(string.Empty, emitted2);
+        Assert.Equal(string.Empty, filter.FlushRemaining());
     }
 
     [Fact]

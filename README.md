@@ -1,3 +1,11 @@
+<p align="center">
+  <img src="docs/assets/hero-banner.png" alt="GalaxyLiveSubtitle Hero Banner" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/app-icon.png" alt="GalaxyLiveSubtitle App Icon" width="84" />
+</p>
+
 # GalaxyLiveSubtitle
 
 > **Samsung Galaxy 플래그십을 위한 100% 온디바이스 실시간 동영상·음성 번역 자막 오버레이 앱**  
@@ -6,18 +14,18 @@
 ![.NET 11 / C# 14](https://img.shields.io/badge/.NET_11_%2F_C%23_14-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 ![Android ARM64](https://img.shields.io/badge/Android_ARM64-Galaxy_Flagship-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![100% On-Device](https://img.shields.io/badge/Inference-100%25_On--Device-0A7E8C?style=flat-square)
-![252 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-252%2F252_Passing-2EA043?style=flat-square)
-![GitHub Release v1.2.0](https://img.shields.io/badge/Release-v1.2.0-1F6FEB?style=flat-square&logo=github)
+![253 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-253%2F253_Passing-2EA043?style=flat-square)
+![GitHub Release v1.3.0](https://img.shields.io/badge/Release-v1.3.0-1F6FEB?style=flat-square&logo=github)
 
 ---
 
 ## 핵심 특징 & 경쟁 앱 대비 강점
 
-| 영역 | GalaxyLiveSubtitle v1.2.0 | 일반 클라우드/번역 자막 앱 |
+| 영역 | GalaxyLiveSubtitle v1.3.0 | 일반 클라우드/번역 자막 앱 |
 | --- | --- | --- |
 | **프라이버시 & 오프라인 추론** | **100% 온디바이스 제로 클라우드 추론** — 오디오·자막 파이프라인에 네트워크(`HttpClient`) 의존성 0개, 비행기 모드에서도 완전 동작 | 오디오·텍스트 외부 서버 전송 필수, 오프라인 동작 불가 또는 과금 제한 |
 | **한국어 릴스/BGM 특화 STT·VAD** | **Whisper Large-v3 Turbo INT8** 기본 탑재 + **320ms Pre-Roll 링버퍼**·**250ms 분할 오버랩**·이중 무음 지연 제거로 빠른 구어체·강한 배경음악에서도 앞음절 잘림 없는 자막 인식 | 일반 VAD 절단으로 첫 음절 누락, BGM 환경에서 한국어 인식률 급락 |
-| **플러그인 모델 매니저 & Hot-Swap** | 앱 재배포 없이 ≤2GB 최신 모델 12종 다운로드, **Samsung Knox 보안 폴더 SAF 로컬 임포트**, **중지 시 활성 모델 즉시 언로드·삭제**, 메모리 안전 **무중단 Hot-Swap**(`Pause → Dispose → Load → Resume`) | 단일 고정 모델 또는 앱 재설치·재시작 필요 |
+| **플러그인 모델 매니저 & Hot-Swap** | 앱 재배포 없이 ≤2GB 최신 모델 14종(`Kanana-2-o-1.3b` 포함) 다운로드, **Samsung Knox 보안 폴더 SAF 로컬 임포트**, **중지 시 활성 모델 즉시 언로드·삭제**, 메모리 안전 **무중단 Hot-Swap**(`Pause → Dispose → Load → Resume`) | 단일 고정 모델 또는 앱 재설치·재시작 필요 |
 | **실시간 대본 히스토리 & 내보내기** | 세션 발화 타임라인 자동 누적(`SubtitleHistoryStore`) 및 원터치 **`.srt` / `.txt` 내보내기**(`SubtitleTranscriptExporter`) | 휘발성 자막만 표시, 자막 파일 추출 미지원 |
 | **듀얼 오디오 소스 & DRM 보호 감지** | 내부 미디어(`AudioPlaybackCapture`) + **마이크 실시간 통역/강의** 모드 전환, DRM 차단 무음 지속 시 자동 안내(`DrmSilenceMonitor`) | 단일 소스 제한, DRM 무음 시 원인 파악 불가 |
 | **언어 제어 & 다중 표시 모드** | 원본 언어 고정(`Auto`/`En`/`Ja`/`Zh`/`Ko`), 한국어 감지 시 MT 자동 우회(Bypass), **이중(원문+번역) / 번역만 / 원문만** 3모드 | 단순 번역 텍스트 고정 출력, 불필요한 재번역 발생 |
@@ -79,7 +87,7 @@ flowchart LR
 
 ---
 
-## 내장 모델 카탈로그 (2026 최신 ≤2GB 12종)
+## 내장 모델 카탈로그 (2026 최신 ≤2GB 14종)
 
 `src/GalaxyLiveSubtitle.Core/Resources/default_models_manifest.json`에 선언된 모든 모델은 주 파일 및 동반 파일(`decoder`, `tokens.txt`)의 **SHA-256 해시 검증** 후 원자적으로 설치됩니다.  
 실시간 자막이 **중지**된 상태에서는 현재 활성(Active) 모델도 설정 화면에서 `[삭제]` 버튼으로 안전하게 언로드 후 즉시 삭제할 수 있습니다.
@@ -98,13 +106,19 @@ flowchart LR
 | `qwen3.5-2b-q6_k` | MT | `1.47 GiB` | 2026 최신 **Qwen 3.5 2B** (Q6_K, `<think>\n\n</think>` 즉답 모드) 범용 다국어 번역 (RAM 2.5 GB) | `fc90339420b42988...` | [HF `unsloth/Qwen3.5-2B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF) |
 | `qwen3.5-0.8b-q4_0` | MT | `483.7 MB` | 2026 최신 **Qwen 3.5 0.8B** (ARM64 Q4_0 커널 최적화 + 즉답 모드) 초저지연 번역 (RAM 1 GB) | `444406ddd926550c...` | [HF `unsloth/Qwen3.5-0.8B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF) |
 | `exaone-4.0-1.2b-q8_0` | MT | `1.27 GiB` | **LG EXAONE 4.0 1.2B** (Q8_0, 공식 EXAONE 템플릿) 영어 → 자연스러운 한국어 구어체 번역 특화 (RAM 2 GB) | `cc0b2a3f447e134c...` | [HF `LGAI-EXAONE/EXAONE-4.0-1.2B-GGUF`](https://huggingface.co/LGAI-EXAONE/EXAONE-4.0-1.2B-GGUF) |
+| **`kanana-2-o-1.3b-q8_0`** | MT | `1.45 GiB` | **카카오 2026-12 공개 Kanana-2-o 1.3B** 텍스트 디코더 (Q8_0, BF16 대비 98.2% 일치 · 한/영 구어체·한국어 지식 최상위, `step35` 네이티브) | `37deebc0a6be19d3...` | [HF `Xylolabs/kanana-2-o-1.3b-GGUF`](https://huggingface.co/Xylolabs/kanana-2-o-1.3b-GGUF) |
+| `kanana-2-o-1.3b-q5_k_m` | MT | `1.01 GiB` | **카카오 Kanana-2-o 1.3B** 경량 고속 빌드 (OBS+GPTQ Q5_K_M · 4-bit 손실 회피 권장 티어, RAM 2 GB) | `b76826fd7e0e0b35...` | [HF `Xylolabs/kanana-2-o-1.3b-GGUF`](https://huggingface.co/Xylolabs/kanana-2-o-1.3b-GGUF) |
+
+> **Powered by Kanana · 라이선스 및 오디오 인코더 현황:**  
+> - `Kanana-2-o-1.3b` 가중치는 APK에 포함되지 않으며, 사용자가 모델 매니저를 통해 Hugging Face에서 온디맨드로 내려받습니다. 해당 모델은 **Kanana Open License Agreement** (*Copyright © KAKAO Corp. All Rights Reserved*)를 따릅니다.  
+> - `Kanana-2-o-1.3b`의 텍스트 디코더(`step35` + `kanana2` 프리토크나이저)는 `LLamaSharp 0.30.0`(`libllama.so`)에서 100% 네이티브 구동됩니다. 반면 122M 오디오 인코더(`kanana-2-audio-encoder-tiny`)는 현재 PyTorch(`safetensors`) 전용으로 공개되어 `sherpa-onnx`/`llama.cpp libmtmd.so` 네이티브 지원이 추가되는 즉시 앱 재빌드 없이 `ModelCategory.Omni` 플러그인 카탈로그로 Hot-Swap 연동할 수 있습니다.
 
 ---
 
 ## 설치 및 사용 가이드 (Samsung Galaxy)
 
 ### 1. APK 설치
-1. [GitHub Releases (`v1.2.0`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.2.0)에서 `GalaxyLiveSubtitle-v1.2.0-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
+1. [GitHub Releases (`v1.3.0`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.3.0)에서 `GalaxyLiveSubtitle-v1.3.0-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
 2. 필요 시 `SHA256SUMS.txt`로 APK 무결성을 확인합니다.
 
 ### 2. 필수 권한 허용
@@ -137,7 +151,7 @@ cd GalaxyLiveSubtitle
 # 2. .NET 11 / JDK 21 / Android SDK 환경 변수 주입 (PowerShell 5.1+)
 . .\scripts\use-env.ps1
 
-# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (252개 테스트)
+# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (253개 테스트)
 dotnet test tests/GalaxyLiveSubtitle.Tests/GalaxyLiveSubtitle.Tests.csproj --nologo
 
 # 4. Release 솔루션 빌드 + 서명된 Android ARM64 APK / AAB 패키징
@@ -167,7 +181,7 @@ GalaxyLiveSubtitle/
 │   │   ├── Audio/                               # SIMD AudioResampler, Seek, DrmSilenceMonitor, Bounded Channel
 │   │   ├── Engines/                             # Sherpa-ONNX VAD/Whisper/SenseVoice, LLamaSharp BatchedExecutor KV-Fork 번역기
 │   │   ├── Inference/                           # SubtitleOrchestrator, DynamicVadChunker(Pre-Roll), LRU Cache, Glossary, Filter, Preset
-│   │   ├── Models/ & Resources/                 # 모델 도메인 타입 & default_models_manifest.json (12종, ≤2GB)
+│   │   ├── Models/ & Resources/                 # 모델 도메인 타입 & default_models_manifest.json (14종, ≤2GB)
 │   │   ├── Serialization/                       # System.Text.Json Source Generator (CoreJsonContext)
 │   │   ├── Services/                            # ModelManager, DownloadManager, SafModelImporter, HotSwapCoordinator
 │   │   ├── Transcript/                          # SubtitleHistoryStore & .srt/.txt Exporter
@@ -179,7 +193,7 @@ GalaxyLiveSubtitle/
 │       ├── Runtime/                             # SubtitleRuntimeHost (화면 꺼짐 자동 일시정지 & 라이프사이클)
 │       └── Services/                            # AudioCaptureForegroundService, SubtitleTileService (퀵 타일)
 └── tests/
-    └── GalaxyLiveSubtitle.Tests/                # 252개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
+    └── GalaxyLiveSubtitle.Tests/                # 253개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
 ```
 
 ### 참고 문서

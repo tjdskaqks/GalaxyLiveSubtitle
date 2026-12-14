@@ -26,7 +26,8 @@ public sealed record LlamaTranslationOptions(
         "<｜hy_place▁holder▁no▁2｜>",
         "<｜hy_User｜>",
         "\n\n",
-        "<|endoftext|>"
+        "<|endoftext|>",
+        "<|end_of_text|>"
     ];
 }
 

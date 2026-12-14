@@ -19,6 +19,7 @@ namespace GalaxyLiveSubtitle.Android.Services;
 [Service(
     Name = "com.galaxylivesubtitle.app.SubtitleTileService",
     Exported = true,
+    Icon = "@drawable/ic_subtitle_tile",
     Label = "실시간 번역 자막",
     Permission = Manifest.Permission.BindQuickSettingsTile)]
 [IntentFilter(["android.service.quicksettings.action.QS_TILE"])]

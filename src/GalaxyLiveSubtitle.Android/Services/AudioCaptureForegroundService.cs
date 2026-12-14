@@ -710,7 +710,7 @@ public sealed class AudioCaptureForegroundService : Service
         return new Notification.Builder(this, NotificationChannelId)
             .SetContentTitle("Galaxy Live Subtitle")!
             .SetContentText(contentText)!
-            .SetSmallIcon(global::Android.Resource.Drawable.IcMediaPlay)!
+            .SetSmallIcon(Resource.Drawable.ic_subtitle_tile)!
             .SetOngoing(true)!
             .AddAction(dragAction)!
             .AddAction(bubbleAction)!

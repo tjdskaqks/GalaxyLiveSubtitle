@@ -4,6 +4,7 @@ using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using Android.Graphics;
+using Android.Graphics.Drawables;
 using Android.OS;
 using Android.Provider;
 using Android.Text;
@@ -183,12 +184,9 @@ public sealed class SettingsActivity : Activity
         var outerPad = AndroidUiFactory.DpToPx(this, 16);
         root.SetPadding(outerPad, AndroidUiFactory.DpToPx(this, 24), outerPad, AndroidUiFactory.DpToPx(this, 36));
 
-        // Header
-        var titleCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "Galaxy Live Subtitle", 22f, Color.White, bold: true));
-        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "100% 온디바이스 실시간 번역 자막 (Sherpa-ONNX + LLamaSharp)", 12.5f, Color.Rgb(148, 163, 184)));
+        // Branded One UI AI Hero Header
         _runtimeStatusBadge = AndroidUiFactory.CreatePillBadge(this, "대기 중", Color.Rgb(51, 65, 85), Color.Rgb(226, 232, 240));
-        root.AddView(AndroidUiFactory.CreateHeaderRow(this, titleCol, _runtimeStatusBadge));
+        root.AddView(BuildBrandedHeroHeader());
 
         // DRM Silence Alert Banner (shown only when DRM digital silence is suspected)
         _drmWarningBanner = BuildDrmWarningBanner();
@@ -214,6 +212,89 @@ public sealed class SettingsActivity : Activity
 
         scrollView.AddView(root);
         SetContentView(scrollView);
+    }
+
+    private FrameLayout BuildBrandedHeroHeader()
+    {
+        var radiusPx = AndroidUiFactory.DpToPx(this, 18);
+        var heroCard = new FrameLayout(this)
+        {
+            Background = AndroidUiFactory.CreateRoundedBackground(Color.Rgb(14, 18, 24), radiusPx),
+            ClipToOutline = true
+        };
+        heroCard.LayoutParameters = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            AndroidUiFactory.DpToPx(this, 148));
+
+        var bannerImage = new ImageView(this);
+        bannerImage.SetImageResource(Resource.Drawable.app_hero_banner);
+        bannerImage.SetScaleType(ImageView.ScaleType.CenterCrop);
+        heroCard.AddView(bannerImage, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.MatchParent));
+
+        // Vertical scrim for crisp white typography over the hero artwork
+        var scrim = new View(this)
+        {
+            Background = new GradientDrawable(
+                GradientDrawable.Orientation.TopBottom,
+                [
+                    Color.Argb(68, 14, 18, 24).ToArgb(),
+                    Color.Argb(232, 14, 18, 24).ToArgb()
+                ])
+        };
+        heroCard.AddView(scrim, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.MatchParent));
+
+        // Subtle rounded border overlay
+        var borderOverlay = new View(this)
+        {
+            Background = AndroidUiFactory.CreateRoundedBackground(
+                Color.Transparent,
+                radiusPx,
+                Color.Rgb(51, 65, 85),
+                AndroidUiFactory.DpToPx(this, 1))
+        };
+        heroCard.AddView(borderOverlay, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.MatchParent));
+
+        var contentRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        contentRow.SetGravity(GravityFlags.CenterVertical);
+        var pad = AndroidUiFactory.DpToPx(this, 14);
+        contentRow.SetPadding(pad, pad, pad, pad);
+
+        var logoSize = AndroidUiFactory.DpToPx(this, 48);
+        var logoView = new ImageView(this)
+        {
+            Background = AndroidUiFactory.CreateRoundedBackground(
+                Color.Rgb(11, 18, 32),
+                AndroidUiFactory.DpToPx(this, 12)),
+            ClipToOutline = true
+        };
+        logoView.SetImageResource(Resource.Drawable.app_logo_mark);
+        logoView.SetScaleType(ImageView.ScaleType.CenterCrop);
+        contentRow.AddView(logoView, new LinearLayout.LayoutParams(logoSize, logoSize)
+        {
+            RightMargin = AndroidUiFactory.DpToPx(this, 12)
+        });
+
+        var titleCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "Galaxy Live Subtitle", 20f, Color.White, bold: true));
+        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "100% 온디바이스 실시간 번역 자막 · v1.3.0", 12f, Color.Rgb(203, 213, 225)));
+        contentRow.AddView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
+        {
+            RightMargin = AndroidUiFactory.DpToPx(this, 8)
+        });
+        contentRow.AddView(_runtimeStatusBadge);
+
+        heroCard.AddView(contentRow, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent,
+            GravityFlags.Bottom));
+
+        return heroCard;
     }
 
     private LinearLayout BuildDrmWarningBanner()

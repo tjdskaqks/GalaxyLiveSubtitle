@@ -21,7 +21,7 @@ public sealed class ModelManifestParserTests
         var manifest = ModelManifestParser.Parse(json);
 
         Assert.Equal("1.0", manifest.SchemaVersion);
-        Assert.Equal(12, manifest.Models.Count);
+        Assert.Equal(14, manifest.Models.Count);
 
         var vadInt8 = Assert.Single(manifest.Models, m => m.Id == "silero-vad-int8");
         Assert.Equal(ModelCategory.Vad, vadInt8.Category);
@@ -234,7 +234,7 @@ public sealed class ModelCatalogServiceTests : IDisposable
 
         var manifest = await service.LoadCatalogAsync();
 
-        Assert.Equal(12, manifest.Models.Count);
+        Assert.Equal(14, manifest.Models.Count);
         Assert.Contains(manifest.Models, m => m.Id == "silero-vad-v5");
     }
 
@@ -248,7 +248,7 @@ public sealed class ModelCatalogServiceTests : IDisposable
 
         var manifest = await service.LoadCatalogAsync();
 
-        Assert.Equal(12, manifest.Models.Count);
+        Assert.Equal(14, manifest.Models.Count);
         Assert.Contains(manifest.Models, m => m.Id == "hy-mt1.5-1.8b-q4_k_m");
     }
 
