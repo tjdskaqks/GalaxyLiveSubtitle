@@ -58,9 +58,15 @@ public sealed record ModelDescriptor(
     string Sha256,
     string? PromptTemplate = null,
     int RecommendedGpuLayerCount = 0,
-    IReadOnlyList<CompanionFileDescriptor>? CompanionFiles = null)
+    IReadOnlyList<CompanionFileDescriptor>? CompanionFiles = null,
+    string? Description = null,
+    bool IsDefault = false,
+    int MinRamMb = 0,
+    IReadOnlyList<string>? SupportedLanguages = null)
 {
     public IReadOnlyList<CompanionFileDescriptor> CompanionFiles { get; init; } = CompanionFiles ?? [];
+
+    public IReadOnlyList<string> SupportedLanguages { get; init; } = SupportedLanguages ?? [];
 
     public long TotalRequiredBytes => checked(FileSizeBytes + CompanionFiles.Sum(static c => c.FileSizeBytes));
 }

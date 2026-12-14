@@ -76,10 +76,22 @@ public static class ModelManifestParser
             && (promptTemplate is null || !promptTemplate.Contains("{source_text}", StringComparison.Ordinal)))
             throw new ManifestValidationException($"{ctx} (MT/LlamaCpp) must define a non-empty 'promptTemplate' containing '{{source_text}}'.");
 
+        var description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim();
+        var isDefault = dto.IsDefault ?? false;
+        var minRamMb = Math.Max(0, dto.MinRamMb ?? 0);
+        IReadOnlyList<string> supportedLanguages = dto.SupportedLanguages is { Count: > 0 }
+            ? dto.SupportedLanguages
+                .Where(static s => !string.IsNullOrWhiteSpace(s))
+                .Select(static s => s.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray()
+            : [];
+
         return new ModelDescriptor(
             id, displayName, category, engineType, version,
             downloadUrl, fileName, sizeBytes, sha256,
-            promptTemplate, gpuLayers, MapAndValidateCompanions(dto.CompanionFiles, fileName, ctx));
+            promptTemplate, gpuLayers, MapAndValidateCompanions(dto.CompanionFiles, fileName, ctx),
+            description, isDefault, minRamMb, supportedLanguages);
     }
 
     private static List<CompanionFileDescriptor> MapAndValidateCompanions(

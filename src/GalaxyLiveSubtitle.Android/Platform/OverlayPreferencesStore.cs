@@ -19,6 +19,9 @@ public sealed class OverlayPreferencesStore
     private const string KeyDisplayMode = "overlay_display_mode";
     private const string KeyIsRollUpMode = "overlay_rollup_mode";
     private const string KeyIsMinimizedBubble = "overlay_minimized_bubble";
+    private const string KeyThemePreset = "overlay_theme_preset";
+    private const string KeyPositionPreset = "overlay_position_preset";
+    private const string KeyBilingualOrder = "overlay_bilingual_order";
 
     private const string KeyAudioSource = "runtime_audio_source";
     private const string KeyLanguageHint = "runtime_language_hint";
@@ -56,6 +59,18 @@ public sealed class OverlayPreferencesStore
                 : SubtitleDisplayMode.Bilingual;
             var isRollUp = _preferences.GetBoolean(KeyIsRollUpMode, false);
             var isMinimized = _preferences.GetBoolean(KeyIsMinimizedBubble, false);
+            var themeRaw = _preferences.GetInt(KeyThemePreset, (int)SubtitleThemePreset.CinemaScrim);
+            var themePreset = Enum.IsDefined(typeof(SubtitleThemePreset), themeRaw)
+                ? (SubtitleThemePreset)themeRaw
+                : SubtitleThemePreset.CinemaScrim;
+            var posRaw = _preferences.GetInt(KeyPositionPreset, (int)OverlayPositionPreset.ShortFormSafe);
+            var positionPreset = Enum.IsDefined(typeof(OverlayPositionPreset), posRaw)
+                ? (OverlayPositionPreset)posRaw
+                : OverlayPositionPreset.ShortFormSafe;
+            var orderRaw = _preferences.GetInt(KeyBilingualOrder, (int)BilingualLineOrder.KoreanTop);
+            var bilingualOrder = Enum.IsDefined(typeof(BilingualLineOrder), orderRaw)
+                ? (BilingualLineOrder)orderRaw
+                : BilingualLineOrder.KoreanTop;
 
             return new OverlayStyleSettings(
                 fontSizeSp: fontSizeSp,
@@ -65,7 +80,10 @@ public sealed class OverlayPreferencesStore
                 isDragEditMode: false,
                 displayMode: displayMode,
                 isRollUpMode: isRollUp,
-                isMinimizedBubble: isMinimized);
+                isMinimizedBubble: isMinimized,
+                themePreset: themePreset,
+                positionPreset: positionPreset,
+                bilingualOrder: bilingualOrder);
         }
     }
 
@@ -88,6 +106,9 @@ public sealed class OverlayPreferencesStore
             editor.PutInt(KeyDisplayMode, (int)settings.DisplayMode);
             editor.PutBoolean(KeyIsRollUpMode, settings.IsRollUpMode);
             editor.PutBoolean(KeyIsMinimizedBubble, settings.IsMinimizedBubble);
+            editor.PutInt(KeyThemePreset, (int)settings.ThemePreset);
+            editor.PutInt(KeyPositionPreset, (int)settings.PositionPreset);
+            editor.PutInt(KeyBilingualOrder, (int)settings.BilingualOrder);
             editor.Apply();
         }
     }

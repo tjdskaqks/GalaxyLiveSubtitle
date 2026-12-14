@@ -14,15 +14,25 @@ namespace GalaxyLiveSubtitle.Android.Overlay;
 
 /// <summary>
 /// Manages the floating live subtitle overlay via Android WindowManager.
-/// Supports touch pass-through by default, drag-edit mode, double-tap Roll-up toggle (max 4 lines),
-/// bilingual/translated-only/original-only display modes, and a collapsible minimized pill bubble.
+/// Implements CHI/ASSETS/BBC/Netflix/WCAG-backed ergonomics:
+/// - 4 WCAG 2.2 visual theme presets (including true-stroke CleanOutline)
+/// - 9:16 short-form safe-zone positioning avoiding bottom chrome and right action button rails
+/// - Romero-Ortells (2026) Korean-top / Original-top bilingual visual hierarchy
+/// - BBC §21.5 anti-jitter left alignment during streaming translation and Roll-up
+/// - Liu (CHI '23) 140ms fade-in / 320ms fade-out smoothing and 0.86 interim streaming opacity
+/// - Ambient on-device privacy/listening cue and semantic Galaxy haptics.
 /// </summary>
 public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
 {
-    private const long FadeOutAnimationDurationMs = 350;
+    private const long FadeInAnimationDurationMs = 140;
+    private const long FadeOutAnimationDurationMs = 320;
+    private const long PrivacyCueDurationMs = 2500;
+    private const float StreamingInterimAlpha = 0.86f;
     private const int MaxRollUpLines = 4;
     private const long DoubleTapTimeoutMs = 300;
     private const string DragPreviewPlaceholder = "실시간 번역 자막 미리보기";
+    private const string PrivacyCueText = "● 기기 내 처리 중 · 외부 전송 없음";
+    private const string TranslatingCueText = "● 번역 중…";
 
     private const WindowManagerFlags PassiveOverlayFlags =
         WindowManagerFlags.NotFocusable |
@@ -41,12 +51,14 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
     private readonly Queue<string> _rollUpLines = new(MaxRollUpLines + 1);
 
     private OverlayStyleSettings _styleSettings;
+    private OverlaySafeZoneLayout _currentSafeZone;
     private LinearLayout? _rootContainer;
     private GradientDrawable? _backgroundDrawable;
     private TextView? _dragHintView;
+    private TextView? _ambientStatusView;
     private TextView? _bubbleLabelView;
-    private TextView? _previewTextView;
-    private TextView? _primaryTextView;
+    private OutlinedSubtitleTextView? _previewTextView;
+    private OutlinedSubtitleTextView? _primaryTextView;
     private WindowManagerLayoutParams? _layoutParams;
     private OverlayTouchListener? _touchListener;
 
@@ -72,6 +84,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         _styleSettings = initialStyle;
         _onStylePersisted = onStylePersisted;
         _mainHandler = new Handler(Looper.MainLooper!);
+        _currentSafeZone = ComputeSafeZone(initialStyle);
     }
 
     public void Attach()
@@ -88,6 +101,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             _isAttached = true;
             ApplyStyleInternal(_styleSettings, updateWindowLayout: false);
             ApplyInteractionModeInternal();
+            ShowTransientPrivacyCue();
         });
     }
 
@@ -102,6 +116,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
 
             try
             {
+                _mainHandler.RemoveCallbacksAndMessages(null);
                 _rootContainer.Animate()?.Cancel();
                 _windowManager.RemoveViewImmediate(_rootContainer);
             }
@@ -118,6 +133,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
                 _rootContainer = null;
                 _backgroundDrawable = null;
                 _dragHintView = null;
+                _ambientStatusView = null;
                 _bubbleLabelView = null;
                 _previewTextView = null;
                 _primaryTextView = null;
@@ -140,7 +156,8 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             var modeChanged = _styleSettings.IsDragEditMode != settings.IsDragEditMode ||
                               _styleSettings.IsMinimizedBubble != settings.IsMinimizedBubble ||
                               _styleSettings.IsRollUpMode != settings.IsRollUpMode ||
-                              _styleSettings.DisplayMode != settings.DisplayMode;
+                              _styleSettings.DisplayMode != settings.DisplayMode ||
+                              _styleSettings.BilingualOrder != settings.BilingualOrder;
 
             _styleSettings = settings;
             if (!_isAttached)
@@ -151,6 +168,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             ApplyStyleInternal(settings, updateWindowLayout: true);
             if (modeChanged)
             {
+                SyncBilingualChildOrder();
                 ApplyInteractionModeInternal();
                 if (_lastSubtitleState is not null && !_styleSettings.IsMinimizedBubble)
                 {
@@ -176,6 +194,10 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             }
 
             ApplyInteractionModeInternal();
+            if (enabled)
+            {
+                AndroidUiFactory.PerformSemanticHaptic(_rootContainer, SemanticHapticType.ToggleOn);
+            }
         });
     }
 
@@ -215,13 +237,14 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
 
     private void BuildOverlayHierarchy()
     {
-        var padH = AndroidUiFactory.DpToPx(_context, 16);
-        var padV = AndroidUiFactory.DpToPx(_context, 10);
-        var maxWidthPx = (int)((_context.Resources?.DisplayMetrics?.WidthPixels ?? 1080) * 0.90f);
+        _currentSafeZone = ComputeSafeZone(_styleSettings);
+        var padH = AndroidUiFactory.DpToPx(_context, 14);
+        var padV = AndroidUiFactory.DpToPx(_context, 8);
+        var theme = SubtitleThemePalette.Resolve(_styleSettings.ThemePreset, _styleSettings.BackgroundAlphaPercent);
 
         _backgroundDrawable = AndroidUiFactory.CreateRoundedBackground(
-            Color.Argb(_styleSettings.GetBackgroundAlphaByte(), 16, 18, 22),
-            AndroidUiFactory.DpToPx(_context, 14));
+            AndroidUiFactory.FromArgbUInt(theme.BackgroundArgb),
+            AndroidUiFactory.DpToPx(_context, 12));
 
         var initiallyVisible = _styleSettings.IsDragEditMode || _styleSettings.IsMinimizedBubble;
         _rootContainer = new LinearLayout(_context)
@@ -243,6 +266,16 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         _dragHintView.Visibility = ViewStates.Gone;
         _dragHintView.SetPadding(0, 0, 0, AndroidUiFactory.DpToPx(_context, 4));
 
+        _ambientStatusView = AndroidUiFactory.CreateTextView(
+            _context,
+            PrivacyCueText,
+            10.5f,
+            Color.Rgb(125, 211, 252),
+            bold: true);
+        _ambientStatusView.Gravity = GravityFlags.Center;
+        _ambientStatusView.Visibility = ViewStates.Gone;
+        _ambientStatusView.SetPadding(0, 0, 0, AndroidUiFactory.DpToPx(_context, 2));
+
         _bubbleLabelView = AndroidUiFactory.CreateTextView(
             _context,
             "자막",
@@ -250,34 +283,33 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             Color.Rgb(224, 242, 254),
             bold: true);
         _bubbleLabelView.Gravity = GravityFlags.Center;
+        _bubbleLabelView.SetMinimumHeight(AndroidUiFactory.DpToPx(_context, 36));
         _bubbleLabelView.Visibility = ViewStates.Gone;
 
-        _previewTextView = new TextView(_context)
+        _previewTextView = new OutlinedSubtitleTextView(_context)
         {
             Gravity = GravityFlags.Center,
             Visibility = ViewStates.Gone
         };
-        _previewTextView.SetMaxWidth(maxWidthPx);
+        _previewTextView.SetMaxWidth(_currentSafeZone.MaxTextWidthPx);
         _previewTextView.SetTextSize(ComplexUnitType.Sp, _styleSettings.PreviewFontSizeSp);
-        _previewTextView.SetTextColor(Color.Argb(215, 226, 232, 240));
-        _previewTextView.SetShadowLayer(3f, 0f, 1.5f, Color.Argb(200, 0, 0, 0));
-        _previewTextView.SetPadding(0, 0, 0, AndroidUiFactory.DpToPx(_context, 2));
+        _previewTextView.SetLineSpacing(0f, 1.30f);
+        _previewTextView.SetPadding(0, AndroidUiFactory.DpToPx(_context, 1), 0, AndroidUiFactory.DpToPx(_context, 1));
 
-        _primaryTextView = new TextView(_context)
+        _primaryTextView = new OutlinedSubtitleTextView(_context)
         {
             Gravity = GravityFlags.Center,
             Visibility = ViewStates.Gone
         };
-        _primaryTextView.SetMaxWidth(maxWidthPx);
+        _primaryTextView.SetMaxWidth(_currentSafeZone.MaxTextWidthPx);
         _primaryTextView.SetTextSize(ComplexUnitType.Sp, _styleSettings.FontSizeSp);
         _primaryTextView.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        _primaryTextView.SetTextColor(Color.White);
-        _primaryTextView.SetShadowLayer(4f, 0f, 2f, Color.Argb(230, 0, 0, 0));
+        _primaryTextView.SetLineSpacing(0f, 1.32f);
 
         _rootContainer.AddView(_dragHintView);
+        _rootContainer.AddView(_ambientStatusView);
         _rootContainer.AddView(_bubbleLabelView);
-        _rootContainer.AddView(_previewTextView);
-        _rootContainer.AddView(_primaryTextView);
+        SyncBilingualChildOrder();
 
         _layoutParams = new WindowManagerLayoutParams(
             ViewGroup.LayoutParams.WrapContent,
@@ -286,13 +318,73 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             PassiveOverlayFlags,
             Format.Translucent)
         {
-            Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal,
-            X = _styleSettings.OffsetX,
-            Y = _styleSettings.OffsetY
+            Gravity = (_currentSafeZone.AnchorTop ? GravityFlags.Top : GravityFlags.Bottom) | GravityFlags.CenterHorizontal,
+            X = _currentSafeZone.OffsetX,
+            Y = _currentSafeZone.OffsetY
         };
 
         _touchListener = new OverlayTouchListener(this);
         _rootContainer.SetOnTouchListener(_touchListener);
+    }
+
+    /// <summary>
+    /// Orders primary Korean (L1) and original source (L2) views per Romero-Ortells et al. (2026):
+    /// KoreanTop (default) maximizes comprehension via top-line dominance; OriginalTop supports language shadowing.
+    /// </summary>
+    private void SyncBilingualChildOrder()
+    {
+        if (_rootContainer is null || _primaryTextView is null || _previewTextView is null)
+        {
+            return;
+        }
+
+        _rootContainer.RemoveView(_primaryTextView);
+        _rootContainer.RemoveView(_previewTextView);
+
+        if (_styleSettings.BilingualOrder == BilingualLineOrder.KoreanTop)
+        {
+            _rootContainer.AddView(_primaryTextView);
+            _rootContainer.AddView(_previewTextView);
+        }
+        else
+        {
+            _rootContainer.AddView(_previewTextView);
+            _rootContainer.AddView(_primaryTextView);
+        }
+    }
+
+    private void ShowTransientPrivacyCue()
+    {
+        if (_rootContainer is null || _ambientStatusView is null || _styleSettings.IsMinimizedBubble)
+        {
+            return;
+        }
+
+        _ambientStatusView.Text = PrivacyCueText;
+        _ambientStatusView.Visibility = ViewStates.Visible;
+        FadeInContainerIfHidden();
+
+        _mainHandler.PostDelayed(() =>
+        {
+            if (_disposed || !_isAttached || _ambientStatusView is null || _rootContainer is null)
+            {
+                return;
+            }
+
+            if (_ambientStatusView.Text == PrivacyCueText)
+            {
+                _ambientStatusView.Visibility = ViewStates.Gone;
+                var hasSubtitle = !string.IsNullOrWhiteSpace(_primaryTextView?.Text) ||
+                                  !string.IsNullOrWhiteSpace(_previewTextView?.Text);
+                if (!hasSubtitle && !_styleSettings.IsDragEditMode && !_styleSettings.IsMinimizedBubble)
+                {
+                    _rootContainer.Animate()!
+                        .Alpha(0f)!
+                        .SetDuration(FadeOutAnimationDurationMs)!
+                        .Start();
+                }
+            }
+        }, PrivacyCueDurationMs);
     }
 
     private void UpdateRollUpHistory(SubtitleState state)
@@ -319,7 +411,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
 
     private void RenderSubtitleState(SubtitleState state)
     {
-        if (_rootContainer is null || _previewTextView is null || _primaryTextView is null)
+        if (_rootContainer is null || _previewTextView is null || _primaryTextView is null || _ambientStatusView is null)
         {
             return;
         }
@@ -330,6 +422,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         {
             case SubtitleStage.Cleared:
                 _rootContainer.Animate()?.Cancel();
+                _ambientStatusView.Visibility = ViewStates.Gone;
                 _previewTextView.Text = string.Empty;
                 _previewTextView.Visibility = ViewStates.Gone;
                 _primaryTextView.Text = string.Empty;
@@ -342,6 +435,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
                 break;
 
             case SubtitleStage.FadedOut:
+                _ambientStatusView.Visibility = ViewStates.Gone;
                 if (!_styleSettings.IsDragEditMode)
                 {
                     _rootContainer.Animate()!
@@ -354,15 +448,18 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             case SubtitleStage.PreviewOriginal:
                 if (!showPreviewLine)
                 {
-                    // TranslatedOnly hides source preview to minimize screen occlusion.
                     _previewTextView.Text = string.Empty;
                     _previewTextView.Visibility = ViewStates.Gone;
+                    _ambientStatusView.Text = TranslatingCueText;
+                    _ambientStatusView.Visibility = ViewStates.Visible;
+                    FadeInContainerIfHidden();
                     break;
                 }
 
-                _rootContainer.Animate()?.Cancel();
-                _rootContainer.Alpha = 1f;
-                _rootContainer.Visibility = ViewStates.Visible;
+                FadeInContainerIfHidden();
+                _ambientStatusView.Text = TranslatingCueText;
+                _ambientStatusView.Visibility = ViewStates.Visible;
+                _previewTextView.Gravity = GravityFlags.Start | GravityFlags.CenterVertical;
                 _previewTextView.Text = state.PreviewSourceText ?? string.Empty;
                 _previewTextView.Visibility = string.IsNullOrWhiteSpace(state.PreviewSourceText)
                     ? ViewStates.Gone
@@ -377,9 +474,9 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             case SubtitleStage.FinalKorean:
             case SubtitleStage.StreamingTranslation:
             case SubtitleStage.Translated:
-                _rootContainer.Animate()?.Cancel();
-                _rootContainer.Alpha = 1f;
-                _rootContainer.Visibility = ViewStates.Visible;
+                FadeInContainerIfHidden();
+                var isStreaming = state.Stage == SubtitleStage.StreamingTranslation;
+                _ambientStatusView.Visibility = ViewStates.Gone;
 
                 if (!showPreviewLine || string.IsNullOrWhiteSpace(state.PreviewSourceText))
                 {
@@ -388,19 +485,49 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
                 }
                 else
                 {
+                    _previewTextView.Gravity = (isStreaming || _styleSettings.IsRollUpMode)
+                        ? GravityFlags.Start | GravityFlags.CenterVertical
+                        : GravityFlags.Center;
                     _previewTextView.Text = state.PreviewSourceText;
                     _previewTextView.Visibility = ViewStates.Visible;
                 }
 
                 var primaryText = BuildPrimaryDisplayText(state);
-                _primaryTextView.Gravity = _styleSettings.IsRollUpMode
+                // BBC §21.5: Left-align during live incremental streaming and Roll-up to prevent horizontal jitter.
+                _primaryTextView.Gravity = (isStreaming || _styleSettings.IsRollUpMode)
                     ? GravityFlags.Start | GravityFlags.CenterVertical
                     : GravityFlags.Center;
+                // Minimal interim vs finalized cue without distracting per-word markup (Berke ASSETS '17).
+                _primaryTextView.Alpha = isStreaming ? StreamingInterimAlpha : 1.0f;
                 _primaryTextView.Text = primaryText;
                 _primaryTextView.Visibility = string.IsNullOrWhiteSpace(primaryText)
                     ? ViewStates.Gone
                     : ViewStates.Visible;
                 break;
+        }
+    }
+
+    private void FadeInContainerIfHidden()
+    {
+        if (_rootContainer is null)
+        {
+            return;
+        }
+
+        _rootContainer.Animate()?.Cancel();
+        if (_rootContainer.Visibility != ViewStates.Visible || _rootContainer.Alpha < 0.2f)
+        {
+            _rootContainer.Alpha = 0f;
+            _rootContainer.Visibility = ViewStates.Visible;
+            _rootContainer.Animate()!
+                .Alpha(1f)!
+                .SetDuration(FadeInAnimationDurationMs)!
+                .Start();
+        }
+        else
+        {
+            _rootContainer.Alpha = 1f;
+            _rootContainer.Visibility = ViewStates.Visible;
         }
     }
 
@@ -428,19 +555,41 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
 
     private void ApplyStyleInternal(OverlayStyleSettings settings, bool updateWindowLayout)
     {
+        _currentSafeZone = ComputeSafeZone(settings);
+        var theme = SubtitleThemePalette.Resolve(settings.ThemePreset, settings.BackgroundAlphaPercent);
+
         if (_backgroundDrawable is not null && !settings.IsMinimizedBubble)
         {
-            _backgroundDrawable.SetColor(Color.Argb(settings.GetBackgroundAlphaByte(), 16, 18, 22));
-            _backgroundDrawable.SetCornerRadius(AndroidUiFactory.DpToPx(_context, 14));
+            _backgroundDrawable.SetColor(AndroidUiFactory.FromArgbUInt(theme.BackgroundArgb));
+            _backgroundDrawable.SetCornerRadius(AndroidUiFactory.DpToPx(_context, 12));
         }
 
-        _previewTextView?.SetTextSize(ComplexUnitType.Sp, settings.PreviewFontSizeSp);
-        _primaryTextView?.SetTextSize(ComplexUnitType.Sp, settings.FontSizeSp);
+        var outlinePx = theme.UsesOutline ? AndroidUiFactory.DpToPx(_context, theme.OutlineWidthDp) : 0f;
+        var outlineColor = AndroidUiFactory.FromArgbUInt(theme.OutlineStrokeArgb);
+
+        if (_previewTextView is not null)
+        {
+            _previewTextView.SetMaxWidth(_currentSafeZone.MaxTextWidthPx);
+            _previewTextView.SetTextSize(ComplexUnitType.Sp, settings.PreviewFontSizeSp);
+            _previewTextView.SetTextColor(AndroidUiFactory.FromArgbUInt(theme.SecondaryTextArgb));
+            _previewTextView.ConfigureOutline(outlinePx * 0.85f, outlineColor);
+            _previewTextView.SetShadowLayer(theme.UsesOutline ? 4f : 2.5f, 0f, 1.5f, Color.Argb(210, 0, 0, 0));
+        }
+
+        if (_primaryTextView is not null)
+        {
+            _primaryTextView.SetMaxWidth(_currentSafeZone.MaxTextWidthPx);
+            _primaryTextView.SetTextSize(ComplexUnitType.Sp, settings.FontSizeSp);
+            _primaryTextView.SetTextColor(AndroidUiFactory.FromArgbUInt(theme.PrimaryTextArgb));
+            _primaryTextView.ConfigureOutline(outlinePx, outlineColor);
+            _primaryTextView.SetShadowLayer(theme.UsesOutline ? 5f : 3.5f, 0f, 2f, Color.Argb(230, 0, 0, 0));
+        }
 
         if (_layoutParams is not null)
         {
-            _layoutParams.X = settings.OffsetX;
-            _layoutParams.Y = settings.OffsetY;
+            _layoutParams.Gravity = (_currentSafeZone.AnchorTop ? GravityFlags.Top : GravityFlags.Bottom) | GravityFlags.CenterHorizontal;
+            _layoutParams.X = _currentSafeZone.OffsetX;
+            _layoutParams.Y = _currentSafeZone.OffsetY;
             if (updateWindowLayout && _isAttached && _rootContainer is not null)
             {
                 _windowManager.UpdateViewLayout(_rootContainer, _layoutParams);
@@ -464,25 +613,19 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         {
             _rootContainer.Animate()?.Cancel();
             _layoutParams.Flags = InteractiveOverlayFlags;
-            _backgroundDrawable.SetColor(Color.Argb(230, 14, 116, 144));
+            _backgroundDrawable.SetColor(Color.Argb(235, 14, 116, 144));
             _backgroundDrawable.SetCornerRadius(AndroidUiFactory.DpToPx(_context, 999));
             _backgroundDrawable.SetStroke(AndroidUiFactory.DpToPx(_context, 1.5f), Color.Rgb(125, 211, 252));
             _rootContainer.SetPadding(
-                AndroidUiFactory.DpToPx(_context, 16),
+                AndroidUiFactory.DpToPx(_context, 18),
                 AndroidUiFactory.DpToPx(_context, 8),
-                AndroidUiFactory.DpToPx(_context, 16),
+                AndroidUiFactory.DpToPx(_context, 18),
                 AndroidUiFactory.DpToPx(_context, 8));
 
             _dragHintView.Visibility = ViewStates.Gone;
-            if (_previewTextView is not null)
-            {
-                _previewTextView.Visibility = ViewStates.Gone;
-            }
-
-            if (_primaryTextView is not null)
-            {
-                _primaryTextView.Visibility = ViewStates.Gone;
-            }
+            if (_ambientStatusView is not null) _ambientStatusView.Visibility = ViewStates.Gone;
+            if (_previewTextView is not null) _previewTextView.Visibility = ViewStates.Gone;
+            if (_primaryTextView is not null) _primaryTextView.Visibility = ViewStates.Gone;
 
             _bubbleLabelView.Visibility = ViewStates.Visible;
             _rootContainer.Alpha = 1f;
@@ -492,14 +635,15 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         }
 
         // Restore regular subtitle card padding and appearance.
+        var theme = SubtitleThemePalette.Resolve(_styleSettings.ThemePreset, _styleSettings.BackgroundAlphaPercent);
         _bubbleLabelView.Visibility = ViewStates.Gone;
         _rootContainer.SetPadding(
-            AndroidUiFactory.DpToPx(_context, 16),
-            AndroidUiFactory.DpToPx(_context, 10),
-            AndroidUiFactory.DpToPx(_context, 16),
-            AndroidUiFactory.DpToPx(_context, 10));
-        _backgroundDrawable.SetColor(Color.Argb(_styleSettings.GetBackgroundAlphaByte(), 16, 18, 22));
-        _backgroundDrawable.SetCornerRadius(AndroidUiFactory.DpToPx(_context, 14));
+            AndroidUiFactory.DpToPx(_context, 14),
+            AndroidUiFactory.DpToPx(_context, 8),
+            AndroidUiFactory.DpToPx(_context, 14),
+            AndroidUiFactory.DpToPx(_context, 8));
+        _backgroundDrawable.SetColor(AndroidUiFactory.FromArgbUInt(theme.BackgroundArgb));
+        _backgroundDrawable.SetCornerRadius(AndroidUiFactory.DpToPx(_context, 12));
 
         var dragEnabled = _styleSettings.IsDragEditMode;
         _layoutParams.Flags = dragEnabled ? InteractiveOverlayFlags : PassiveOverlayFlags;
@@ -515,6 +659,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
 
             if (_primaryTextView is not null && string.IsNullOrWhiteSpace(_primaryTextView.Text))
             {
+                _primaryTextView.Alpha = 1f;
                 _primaryTextView.Text = DragPreviewPlaceholder;
                 _primaryTextView.Visibility = ViewStates.Visible;
             }
@@ -543,6 +688,46 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         _windowManager.UpdateViewLayout(_rootContainer, _layoutParams);
     }
 
+    private OverlaySafeZoneLayout ComputeSafeZone(OverlayStyleSettings settings)
+    {
+        var dm = _context.Resources?.DisplayMetrics;
+        var width = dm?.WidthPixels ?? 1080;
+        var height = dm?.HeightPixels ?? 2340;
+        var statusBarPx = ResolveSystemBarHeightPx("status_bar_height", fallbackDp: 28);
+        var navBarPx = ResolveSystemBarHeightPx("navigation_bar_height", fallbackDp: 40);
+
+        return OverlaySafeZoneCalculator.CalculateLayout(
+            screenWidthPx: width,
+            screenHeightPx: height,
+            statusBarPx: statusBarPx,
+            navBarPx: navBarPx,
+            preset: settings.PositionPreset,
+            customOffsetX: settings.OffsetX,
+            customOffsetY: settings.OffsetY);
+    }
+
+    private int ResolveSystemBarHeightPx(string resourceName, float fallbackDp)
+    {
+        try
+        {
+            var res = _context.Resources;
+            if (res is not null)
+            {
+                var id = res.GetIdentifier(resourceName, "dimen", "android");
+                if (id > 0)
+                {
+                    return res.GetDimensionPixelSize(id);
+                }
+            }
+        }
+        catch
+        {
+            // Ignore platform resource lookup edge cases.
+        }
+
+        return AndroidUiFactory.DpToPx(_context, fallbackDp);
+    }
+
     private string BuildDragHintText()
     {
         var viewMode = _styleSettings.IsRollUpMode ? "Roll-up 4줄" : "2줄 카드";
@@ -556,8 +741,10 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             return;
         }
 
+        // Switch anchor to Bottom when user drags freely so Y coordinates stay consistent with saved OffsetY
+        _layoutParams.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
         _layoutParams.X = nextX;
-        _layoutParams.Y = Math.Max(0, nextY);
+        _layoutParams.Y = Math.Clamp(nextY, _currentSafeZone.MinDragYPx, _currentSafeZone.MaxDragYPx);
         _windowManager.UpdateViewLayout(_rootContainer, _layoutParams);
     }
 
@@ -568,8 +755,10 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             return;
         }
 
+        AndroidUiFactory.PerformSemanticHaptic(_rootContainer, SemanticHapticType.Confirm);
         PersistAndNotify(_styleSettings with
         {
+            PositionPreset = OverlayPositionPreset.Custom,
             OffsetX = _layoutParams.X,
             OffsetY = _layoutParams.Y
         });
@@ -577,6 +766,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
 
     private void OnBubbleTapped()
     {
+        AndroidUiFactory.PerformSemanticHaptic(_rootContainer, SemanticHapticType.ToggleOn);
         var restored = _styleSettings with { IsMinimizedBubble = false };
         PersistAndNotify(restored);
         ApplyInteractionModeInternal();
@@ -588,7 +778,9 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
 
     private void OnDragModeDoubleTapped()
     {
-        var toggled = _styleSettings with { IsRollUpMode = !_styleSettings.IsRollUpMode };
+        var nextRollUp = !_styleSettings.IsRollUpMode;
+        AndroidUiFactory.PerformSemanticHaptic(_rootContainer, nextRollUp ? SemanticHapticType.ToggleOn : SemanticHapticType.ToggleOff);
+        var toggled = _styleSettings with { IsRollUpMode = nextRollUp };
         PersistAndNotify(toggled);
         if (_dragHintView is not null)
         {
@@ -649,7 +841,9 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
                     _downRawX = e.RawX;
                     _downRawY = e.RawY;
                     _initialX = owner._layoutParams.X;
-                    _initialY = owner._layoutParams.Y;
+                    _initialY = owner._currentSafeZone.AnchorTop
+                        ? Math.Max(owner._currentSafeZone.MinDragYPx, (owner._context.Resources?.DisplayMetrics?.HeightPixels ?? 2340) - owner._layoutParams.Y - 160)
+                        : owner._layoutParams.Y;
                     _moved = false;
                     return true;
 
@@ -659,6 +853,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
                     if (!_moved && (MathF.Abs(dx) > _tapSlopPx || MathF.Abs(dy) > _tapSlopPx))
                     {
                         _moved = true;
+                        AndroidUiFactory.PerformSemanticHaptic(v, SemanticHapticType.SegmentTick);
                     }
 
                     if (_moved)

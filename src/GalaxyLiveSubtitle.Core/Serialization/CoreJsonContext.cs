@@ -26,6 +26,10 @@ internal sealed class ManifestModelDto
     public string? Sha256 { get; set; }
     public string? PromptTemplate { get; set; }
     public int? RecommendedGpuLayerCount { get; set; }
+    public bool? IsDefault { get; set; }
+    public int? MinRamMb { get; set; }
+    public string? Description { get; set; }
+    public List<string>? SupportedLanguages { get; set; }
     public List<ManifestCompanionDto?>? CompanionFiles { get; set; }
 }
 

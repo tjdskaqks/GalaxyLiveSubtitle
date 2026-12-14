@@ -8,17 +8,138 @@ using Android.Widget;
 
 namespace GalaxyLiveSubtitle.Android.Platform;
 
+public enum SemanticHapticType
+{
+    Confirm,
+    ToggleOn,
+    ToggleOff,
+    SegmentTick
+}
+
 /// <summary>
-/// Shared One UI dark-friendly view factory and platform intent helpers eliminating UI boilerplate duplication
-/// across Activities, OverlayWindowManager, and Quick Settings Tile services.
+/// Custom TextView that draws a crisp round-joined stroke behind the text fill when OutlineWidthPx > 0,
+/// enabling true WCAG-oriented outline subtitles over bright short-form video without opaque boxes.
+/// </summary>
+public sealed class OutlinedSubtitleTextView(Context context) : TextView(context)
+{
+    private float _outlineWidthPx;
+    private Color _outlineColor = Color.Black;
+    private bool _isDrawingStroke;
+
+    public void ConfigureOutline(float widthPx, Color outlineColor)
+    {
+        _outlineWidthPx = Math.Max(0f, widthPx);
+        _outlineColor = outlineColor;
+        Invalidate();
+    }
+
+    protected override void OnDraw(Canvas canvas)
+    {
+        if (_outlineWidthPx <= 0.1f || _isDrawingStroke)
+        {
+            base.OnDraw(canvas);
+            return;
+        }
+
+        var paint = Paint;
+        if (paint is null)
+        {
+            base.OnDraw(canvas);
+            return;
+        }
+
+        var savedTextColors = TextColors;
+        var savedStyle = paint.GetStyle();
+        var savedStrokeWidth = paint.StrokeWidth;
+        var savedStrokeJoin = paint.StrokeJoin;
+
+        _isDrawingStroke = true;
+        try
+        {
+            paint.SetStyle(global::Android.Graphics.Paint.Style.Stroke);
+            paint.StrokeWidth = _outlineWidthPx * 2f;
+            paint.StrokeJoin = global::Android.Graphics.Paint.Join.Round;
+            SetTextColor(_outlineColor);
+            base.OnDraw(canvas);
+        }
+        finally
+        {
+            paint.SetStyle(savedStyle);
+            paint.StrokeWidth = savedStrokeWidth;
+            paint.StrokeJoin = savedStrokeJoin;
+            if (savedTextColors is not null)
+            {
+                SetTextColor(savedTextColors);
+            }
+
+            _isDrawingStroke = false;
+        }
+
+        base.OnDraw(canvas);
+    }
+}
+
+/// <summary>
+/// Samsung One UI OLED-dark view factory and ergonomic helpers grounded in CHI/MobileHCI thumb reachability,
+/// Material 3 Expressive connected button groups, WCAG 2.2 >=48dp touch targets, and semantic Android haptics.
 /// </summary>
 public static class AndroidUiFactory
 {
+    // Samsung One UI OLED-friendly tonal hierarchy (True Black canvas + elevated Focus Block cards, no heavy shadows)
+    public static readonly Color CanvasOledBlack = Color.Rgb(0, 0, 0);
+    public static readonly Color CardSurface = Color.Rgb(20, 25, 35);
+    public static readonly Color CardStroke = Color.Rgb(36, 46, 64);
+    public static readonly Color SubSurface = Color.Rgb(28, 36, 50);
+    public static readonly Color DockSurface = Color.Rgb(12, 16, 24);
+    public static readonly Color AccentCyan = Color.Rgb(56, 189, 248);
+    public static readonly Color AccentBlue = Color.Rgb(2, 132, 199);
+    public static readonly Color AccentSelectedBg = Color.Rgb(14, 74, 110);
+    public static readonly Color TextPrimary = Color.White;
+    public static readonly Color TextSecondary = Color.Rgb(203, 213, 225);
+    public static readonly Color TextMuted = Color.Rgb(148, 163, 184);
+    public static readonly Color SuccessBg = Color.Rgb(6, 95, 70);
+    public static readonly Color SuccessFg = Color.Rgb(167, 243, 208);
+    public static readonly Color DangerRed = Color.Rgb(220, 38, 38);
+
     public static int DpToPx(Context context, float dp)
     {
         ArgumentNullException.ThrowIfNull(context);
         var density = context.Resources?.DisplayMetrics?.Density ?? 3f;
         return (int)Math.Round(dp * density);
+    }
+
+    public static Color FromArgbUInt(uint argb) => Color.Argb(
+        (int)((argb >> 24) & 0xFF),
+        (int)((argb >> 16) & 0xFF),
+        (int)((argb >> 8) & 0xFF),
+        (int)(argb & 0xFF));
+
+    public static void PerformSemanticHaptic(View? view, SemanticHapticType type)
+    {
+        if (view is null)
+        {
+            return;
+        }
+
+        // Official Android SDK HapticFeedbackConstants integer codes:
+        // CONFIRM=16 (API 30+), TOGGLE_ON=21 (API 34+), TOGGLE_OFF=22 (API 34+), SEGMENT_TICK=26 (API 34+)
+        var feedback = type switch
+        {
+            SemanticHapticType.Confirm => OperatingSystem.IsAndroidVersionAtLeast(30)
+                ? (FeedbackConstants)16
+                : FeedbackConstants.VirtualKey,
+            SemanticHapticType.ToggleOn => OperatingSystem.IsAndroidVersionAtLeast(34)
+                ? (FeedbackConstants)21
+                : FeedbackConstants.ClockTick,
+            SemanticHapticType.ToggleOff => OperatingSystem.IsAndroidVersionAtLeast(34)
+                ? (FeedbackConstants)22
+                : FeedbackConstants.ClockTick,
+            _ => OperatingSystem.IsAndroidVersionAtLeast(34)
+                ? (FeedbackConstants)26
+                : FeedbackConstants.ClockTick
+        };
+
+        view.PerformHapticFeedback(feedback);
     }
 
     public static Intent CreateOverlayPermissionIntent(Context context)
@@ -46,12 +167,19 @@ public static class AndroidUiFactory
         return drawable;
     }
 
+    /// <summary>
+    /// Samsung One UI Focus Block card: 24dp rounded corners with subtle tonal border on OLED black canvas.
+    /// </summary>
     public static LinearLayout CreateSectionCard(Context context, int topMarginDp = 14)
     {
         var card = new LinearLayout(context)
         {
             Orientation = Orientation.Vertical,
-            Background = CreateRoundedBackground(Color.Rgb(22, 29, 39), DpToPx(context, 16))
+            Background = CreateRoundedBackground(
+                CardSurface,
+                DpToPx(context, 24),
+                CardStroke,
+                DpToPx(context, 1))
         };
         var pad = DpToPx(context, 16);
         card.SetPadding(pad, pad, pad, pad);
@@ -65,7 +193,7 @@ public static class AndroidUiFactory
     }
 
     public static TextView CreateSectionHeader(Context context, string text)
-        => CreateTextView(context, text, 16f, Color.White, bold: true);
+        => CreateTextView(context, text, 16f, TextPrimary, bold: true);
 
     public static TextView CreateTextView(
         Context context,
@@ -99,19 +227,25 @@ public static class AndroidUiFactory
         badge.Background = CreateRoundedBackground(backgroundColor, DpToPx(context, 999));
     }
 
-    public static Button CreateActionButton(Context context, string text, Color backgroundColor)
+    public static Button CreateActionButton(Context context, string text, Color backgroundColor, bool compact = false)
     {
         var btn = new Button(context) { Text = text };
         btn.SetAllCaps(false);
-        btn.SetTextSize(ComplexUnitType.Sp, 13f);
+        btn.SetTextSize(ComplexUnitType.Sp, compact ? 12.5f : 13.5f);
         btn.SetTextColor(Color.White);
-        btn.SetPadding(DpToPx(context, 12), DpToPx(context, 10), DpToPx(context, 12), DpToPx(context, 10));
+        btn.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+        btn.SetMinimumHeight(DpToPx(context, 48)); // WCAG 2.2 / Material 3 minimum 48dp touch target
+        btn.SetPadding(
+            DpToPx(context, compact ? 12 : 14),
+            DpToPx(context, 10),
+            DpToPx(context, compact ? 12 : 14),
+            DpToPx(context, 10));
         SetButtonColor(context, btn, backgroundColor);
         return btn;
     }
 
     public static void SetButtonColor(Context context, Button button, Color backgroundColor)
-        => button.Background = CreateRoundedBackground(backgroundColor, DpToPx(context, 10));
+        => button.Background = CreateRoundedBackground(backgroundColor, DpToPx(context, 14));
 
     public static void ApplyButtonEnabledState(Button button, bool enabled)
     {
@@ -123,7 +257,10 @@ public static class AndroidUiFactory
     {
         var row = new LinearLayout(context) { Orientation = Orientation.Horizontal };
         row.SetGravity(GravityFlags.CenterVertical);
-        row.AddView(leftView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        row.AddView(leftView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
+        {
+            RightMargin = DpToPx(context, 8)
+        });
         row.AddView(rightView);
         return row;
     }
@@ -161,54 +298,176 @@ public static class AndroidUiFactory
         Func<bool> isSuppressed)
     {
         var sw = new Switch(context) { Text = label };
-        sw.SetTextColor(Color.Rgb(226, 232, 240));
+        sw.SetTextColor(TextSecondary);
         sw.SetTextSize(ComplexUnitType.Sp, 13.5f);
+        sw.SetMinimumHeight(DpToPx(context, 48));
         sw.SetPadding(0, DpToPx(context, 6), 0, DpToPx(context, 6));
         sw.CheckedChange += (_, e) =>
         {
             if (!isSuppressed())
             {
+                PerformSemanticHaptic(sw, e.IsChecked ? SemanticHapticType.ToggleOn : SemanticHapticType.ToggleOff);
                 onChanged(e.IsChecked);
             }
         };
         return sw;
     }
 
-    public static (LinearLayout Container, Spinner Spinner) CreateSpinnerRow(
+    /// <summary>
+    /// Material 3 Expressive Connected Button Group replacing clunky dropdown Spinners for 2-4 mutually exclusive choices.
+    /// Ensures >= 48dp touch height and semantic segment haptics.
+    /// </summary>
+    public static (LinearLayout Container, Action<int> SetSelected) CreateConnectedButtonGroup(
         Context context,
-        string label,
+        string? label,
         string[] options,
+        int initialIndex,
         Action<int> onSelected,
         Func<bool> isSuppressed)
     {
-        var container = new LinearLayout(context) { Orientation = Orientation.Vertical };
-        container.SetPadding(0, DpToPx(context, 8), 0, DpToPx(context, 4));
+        var wrapper = new LinearLayout(context) { Orientation = Orientation.Vertical };
+        wrapper.SetPadding(0, DpToPx(context, 8), 0, DpToPx(context, 4));
 
-        var labelView = CreateTextView(context, label, 13f, Color.Rgb(203, 213, 225), bold: true);
-        labelView.SetPadding(0, 0, 0, DpToPx(context, 4));
-        container.AddView(labelView);
-
-        var spinner = new Spinner(context)
+        if (!string.IsNullOrWhiteSpace(label))
         {
-            Background = CreateRoundedBackground(Color.Rgb(30, 41, 59), DpToPx(context, 10), Color.Rgb(51, 65, 85), DpToPx(context, 1))
+            var labelView = CreateTextView(context, label, 13f, TextSecondary, bold: true);
+            labelView.SetPadding(0, 0, 0, DpToPx(context, 6));
+            wrapper.AddView(labelView);
+        }
+
+        var strip = new LinearLayout(context)
+        {
+            Orientation = Orientation.Horizontal,
+            Background = CreateRoundedBackground(SubSurface, DpToPx(context, 16), CardStroke, DpToPx(context, 1))
         };
-        spinner.SetPadding(DpToPx(context, 10), DpToPx(context, 6), DpToPx(context, 10), DpToPx(context, 6));
+        var stripPad = DpToPx(context, 4);
+        strip.SetPadding(stripPad, stripPad, stripPad, stripPad);
 
-        var adapter = new ArrayAdapter<string>(context, global::Android.Resource.Layout.SimpleSpinnerItem, options);
-        adapter.SetDropDownViewResource(global::Android.Resource.Layout.SimpleSpinnerDropDownItem);
-        spinner.Adapter = adapter;
-        spinner.ItemSelected += (_, e) =>
+        var buttons = new TextView[options.Length];
+        var currentIndex = Math.Clamp(initialIndex, 0, Math.Max(0, options.Length - 1));
+
+        void ApplyVisualSelection(int selectedIdx)
         {
-            if (!isSuppressed() && e.Position >= 0)
+            currentIndex = selectedIdx;
+            for (var i = 0; i < buttons.Length; i++)
             {
-                onSelected(e.Position);
+                var isSelected = i == selectedIdx;
+                buttons[i].Background = isSelected
+                    ? CreateRoundedBackground(AccentBlue, DpToPx(context, 12))
+                    : CreateRoundedBackground(Color.Transparent, DpToPx(context, 12));
+                buttons[i].SetTextColor(isSelected ? Color.White : TextSecondary);
+                buttons[i].SetTypeface(Typeface.DefaultBold, isSelected ? TypefaceStyle.Bold : TypefaceStyle.Normal);
             }
-        };
+        }
 
-        container.AddView(spinner, new LinearLayout.LayoutParams(
+        for (var i = 0; i < options.Length; i++)
+        {
+            var capturedIndex = i;
+            var segment = CreateTextView(context, options[i], 12.5f, TextSecondary);
+            segment.Gravity = GravityFlags.Center;
+            segment.SetMinimumHeight(DpToPx(context, 48));
+            segment.SetPadding(DpToPx(context, 8), DpToPx(context, 8), DpToPx(context, 8), DpToPx(context, 8));
+            segment.Clickable = true;
+            segment.Click += (_, _) =>
+            {
+                if (isSuppressed() || capturedIndex == currentIndex)
+                {
+                    return;
+                }
+
+                PerformSemanticHaptic(segment, SemanticHapticType.SegmentTick);
+                ApplyVisualSelection(capturedIndex);
+                onSelected(capturedIndex);
+            };
+            buttons[i] = segment;
+            strip.AddView(segment, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        }
+
+        ApplyVisualSelection(currentIndex);
+        wrapper.AddView(strip, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent,
             ViewGroup.LayoutParams.WrapContent));
 
-        return (container, spinner);
+        return (wrapper, idx => ApplyVisualSelection(Math.Clamp(idx, 0, Math.Max(0, buttons.Length - 1))));
+    }
+
+    /// <summary>
+    /// Horizontally scrollable Choice/Filter Chip row with >=48dp touch height for 3-6 options (Language Hint, Themes, Categories).
+    /// </summary>
+    public static (LinearLayout Container, Action<int> SetSelected) CreateScrollableChipRow(
+        Context context,
+        string? label,
+        string[] options,
+        int initialIndex,
+        Action<int> onSelected,
+        Func<bool> isSuppressed)
+    {
+        var wrapper = new LinearLayout(context) { Orientation = Orientation.Vertical };
+        wrapper.SetPadding(0, DpToPx(context, 8), 0, DpToPx(context, 4));
+
+        if (!string.IsNullOrWhiteSpace(label))
+        {
+            var labelView = CreateTextView(context, label, 13f, TextSecondary, bold: true);
+            labelView.SetPadding(0, 0, 0, DpToPx(context, 6));
+            wrapper.AddView(labelView);
+        }
+
+        var hScroll = new HorizontalScrollView(context)
+        {
+            HorizontalScrollBarEnabled = false
+        };
+        var row = new LinearLayout(context) { Orientation = Orientation.Horizontal };
+        var chips = new TextView[options.Length];
+        var currentIndex = Math.Clamp(initialIndex, 0, Math.Max(0, options.Length - 1));
+
+        void ApplySelection(int selectedIdx)
+        {
+            currentIndex = selectedIdx;
+            for (var i = 0; i < chips.Length; i++)
+            {
+                var isSelected = i == selectedIdx;
+                chips[i].Background = isSelected
+                    ? CreateRoundedBackground(AccentSelectedBg, DpToPx(context, 999), AccentCyan, DpToPx(context, 1.5f))
+                    : CreateRoundedBackground(SubSurface, DpToPx(context, 999), CardStroke, DpToPx(context, 1));
+                chips[i].SetTextColor(isSelected ? Color.White : TextSecondary);
+                chips[i].SetTypeface(Typeface.DefaultBold, isSelected ? TypefaceStyle.Bold : TypefaceStyle.Normal);
+            }
+        }
+
+        for (var i = 0; i < options.Length; i++)
+        {
+            var captured = i;
+            var chip = CreateTextView(context, options[i], 12.5f, TextSecondary);
+            chip.Gravity = GravityFlags.Center;
+            chip.SetMinimumHeight(DpToPx(context, 48));
+            chip.SetPadding(DpToPx(context, 14), DpToPx(context, 8), DpToPx(context, 14), DpToPx(context, 8));
+            chip.Clickable = true;
+            chip.Click += (_, _) =>
+            {
+                if (isSuppressed() || captured == currentIndex)
+                {
+                    return;
+                }
+
+                PerformSemanticHaptic(chip, SemanticHapticType.SegmentTick);
+                ApplySelection(captured);
+                onSelected(captured);
+            };
+            chips[i] = chip;
+            row.AddView(chip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WrapContent,
+                ViewGroup.LayoutParams.WrapContent)
+            {
+                RightMargin = DpToPx(context, 8)
+            });
+        }
+
+        ApplySelection(currentIndex);
+        hScroll.AddView(row);
+        wrapper.AddView(hScroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent));
+
+        return (wrapper, idx => ApplySelection(Math.Clamp(idx, 0, Math.Max(0, chips.Length - 1))));
     }
 }

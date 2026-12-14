@@ -134,6 +134,28 @@ public static class ModelCatalogPresenter
         return hasVad && hasStt && hasMt;
     }
 
+    public static IReadOnlyList<ModelCardViewState> FilterByCategory(
+        IReadOnlyList<ModelCardViewState> cards,
+        ModelCategory? category)
+    {
+        ArgumentNullException.ThrowIfNull(cards);
+        return category is null
+            ? cards
+            : cards.Where(c => c.Descriptor.Category == category.Value).ToList();
+    }
+
+    public static long CalculateInstalledTotalBytes(IReadOnlyList<InstalledModelRecord> installedModels)
+    {
+        ArgumentNullException.ThrowIfNull(installedModels);
+        long total = 0;
+        foreach (var record in installedModels)
+        {
+            total += Math.Max(0, record.TotalSizeBytes);
+        }
+
+        return total;
+    }
+
     private static bool IsActiveInCategory(ModelDescriptor descriptor, ActiveModelSelection active)
     {
         var category = descriptor.Category;

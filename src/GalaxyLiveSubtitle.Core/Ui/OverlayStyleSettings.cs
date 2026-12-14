@@ -10,6 +10,28 @@ public enum SubtitleDisplayMode
     OriginalOnly = 2
 }
 
+public enum SubtitleThemePreset
+{
+    CinemaScrim = 0,
+    SoftTranslucent = 1,
+    CleanOutline = 2,
+    HighContrastYellow = 3
+}
+
+public enum OverlayPositionPreset
+{
+    ShortFormSafe = 0,
+    StandardBottom = 1,
+    TopSafe = 2,
+    Custom = 3
+}
+
+public enum BilingualLineOrder
+{
+    KoreanTop = 0,
+    OriginalTop = 1
+}
+
 public sealed record SubtitleRuntimePreferences(
     AudioSourceMode AudioSource = AudioSourceMode.InternalMedia,
     SpokenLanguageHint LanguageHint = SpokenLanguageHint.Auto,
@@ -69,6 +91,12 @@ public sealed record OverlayStyleSettings
 
     public bool IsMinimizedBubble { get; init; }
 
+    public SubtitleThemePreset ThemePreset { get; init; } = SubtitleThemePreset.CinemaScrim;
+
+    public OverlayPositionPreset PositionPreset { get; init; } = OverlayPositionPreset.ShortFormSafe;
+
+    public BilingualLineOrder BilingualOrder { get; init; } = BilingualLineOrder.KoreanTop;
+
     public OverlayStyleSettings()
     {
     }
@@ -81,7 +109,10 @@ public sealed record OverlayStyleSettings
         bool isDragEditMode = false,
         SubtitleDisplayMode displayMode = SubtitleDisplayMode.Bilingual,
         bool isRollUpMode = false,
-        bool isMinimizedBubble = false)
+        bool isMinimizedBubble = false,
+        SubtitleThemePreset themePreset = SubtitleThemePreset.CinemaScrim,
+        OverlayPositionPreset positionPreset = OverlayPositionPreset.ShortFormSafe,
+        BilingualLineOrder bilingualOrder = BilingualLineOrder.KoreanTop)
     {
         FontSizeSp = fontSizeSp;
         BackgroundAlphaPercent = backgroundAlphaPercent;
@@ -91,6 +122,9 @@ public sealed record OverlayStyleSettings
         DisplayMode = displayMode;
         IsRollUpMode = isRollUpMode;
         IsMinimizedBubble = isMinimizedBubble;
+        ThemePreset = themePreset;
+        PositionPreset = positionPreset;
+        BilingualOrder = bilingualOrder;
     }
 
     public byte GetBackgroundAlphaByte()
