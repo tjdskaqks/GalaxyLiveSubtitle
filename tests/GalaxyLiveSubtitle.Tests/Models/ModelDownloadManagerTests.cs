@@ -332,4 +332,112 @@ public sealed class ModelDownloadManagerTests : IDisposable
         var available = probe.GetAvailableFreeSpaceBytes(_modelsRoot);
         Assert.True(available > 0);
     }
+
+    [Fact]
+    public void FileSystemDiskSpaceProbe_ResolveDriveProbeTarget_UnixAndroidPath_NeverCollapsesToRoot()
+    {
+        // Existing Android app files/models path must probe itself directly (not "/")
+        var existingTarget = FileSystemDiskSpaceProbe.ResolveDriveProbeTarget(
+            "/data/user/0/com.galaxylivesubtitle.app/files/models",
+            isWindows: false,
+            directoryExists: p => p == "/data/user/0/com.galaxylivesubtitle.app/files/models");
+        Assert.Equal("/data/user/0/com.galaxylivesubtitle.app/files/models", existingTarget);
+
+        // Non-existent leaf walks up to nearest existing parent instead of "/"
+        var parentTarget = FileSystemDiskSpaceProbe.ResolveDriveProbeTarget(
+            "/data/user/0/com.galaxylivesubtitle.app/files/models",
+            isWindows: false,
+            directoryExists: p => p == "/data/user/0/com.galaxylivesubtitle.app/files");
+        Assert.Equal("/data/user/0/com.galaxylivesubtitle.app/files", parentTarget);
+        Assert.NotEqual("/", parentTarget);
+
+        // Windows resolves drive root
+        var windowsTarget = FileSystemDiskSpaceProbe.ResolveDriveProbeTarget(
+            @"C:\Users\dev\models\vad",
+            isWindows: true,
+            directoryExists: _ => true);
+        Assert.Equal(@"C:\", windowsTarget);
+    }
+
+    [Fact]
+    public async Task DownloadModelAsync_LargeMultiChunkStream_ThrottlesDownloadingProgressWhilePreservingLifecyclePhases()
+    {
+        // 4 MB => ~51 chunks of 80 KB; throttled reporting must avoid flooding Android UI thread
+        var payload = TestModelFixtures.CreateDeterministicPayload(4 * 1024 * 1024, seed: 77);
+        var descriptor = new ModelDescriptor(
+            Id: "large-throttle-model",
+            DisplayName: "Large Throttle Test",
+            Category: ModelCategory.Mt,
+            EngineType: ModelEngineType.LlamaCpp,
+            Version: "1.0.0",
+            DownloadUrl: "https://cdn.example.com/large.gguf",
+            FileName: "large.gguf",
+            FileSizeBytes: payload.Length,
+            Sha256: TestModelFixtures.ComputeSha256(payload),
+            PromptTemplate: "{source_text}");
+
+        using var httpClient = new HttpClient(StubHttpMessageHandler.FromRoutes(new Dictionary<string, byte[]>
+        {
+            [descriptor.DownloadUrl] = payload
+        }));
+
+        var registry = new InstalledModelRegistry(_modelsRoot);
+        var downloader = new ModelDownloadManager(_modelsRoot, httpClient, new TestModelFixtures.StubDiskSpaceProbe(100_000_000), registry);
+        var reported = new List<DownloadProgress>();
+        var progress = new TestModelFixtures.SyncProgress<DownloadProgress>(reported.Add);
+
+        var record = await downloader.DownloadModelAsync(descriptor, progress);
+
+        Assert.True(File.Exists(record.PrimaryFilePath));
+        var downloadingReports = reported.Count(p => p.Phase == DownloadPhase.Downloading);
+        Assert.InRange(downloadingReports, 1, 20);
+        Assert.Contains(reported, p => p.Phase == DownloadPhase.CheckingStorage);
+        Assert.Contains(reported, p => p.Phase == DownloadPhase.VerifyingHash);
+        Assert.Contains(reported, p => p.Phase == DownloadPhase.MovingAtomically);
+        Assert.Equal(DownloadPhase.Completed, reported[^1].Phase);
+        Assert.Equal(100.0, reported[^1].Percentage);
+    }
+
+    [Fact]
+    public async Task DownloadModelAsync_CreatesMissingModelsRootBeforeProbingDiskSpace()
+    {
+        var missingRoot = Path.Combine(_modelsRoot, "nested", "models");
+        Assert.False(Directory.Exists(missingRoot));
+
+        var payload = TestModelFixtures.CreateDeterministicPayload(4096, seed: 11);
+        var descriptor = new ModelDescriptor(
+            Id: "auto-dir-model",
+            DisplayName: "Auto Dir Model",
+            Category: ModelCategory.Vad,
+            EngineType: ModelEngineType.SherpaOnnx,
+            Version: "1.0.0",
+            DownloadUrl: "https://cdn.example.com/vad.onnx",
+            FileName: "vad.onnx",
+            FileSizeBytes: payload.Length,
+            Sha256: TestModelFixtures.ComputeSha256(payload));
+
+        var existedAtProbeTime = false;
+        var probe = new DelegateDiskSpaceProbe(path =>
+        {
+            existedAtProbeTime = Directory.Exists(path);
+            return 50_000_000;
+        });
+
+        using var httpClient = new HttpClient(StubHttpMessageHandler.FromRoutes(new Dictionary<string, byte[]>
+        {
+            [descriptor.DownloadUrl] = payload
+        }));
+
+        var registry = new InstalledModelRegistry(missingRoot);
+        var downloader = new ModelDownloadManager(missingRoot, httpClient, probe, registry);
+
+        await downloader.DownloadModelAsync(descriptor);
+
+        Assert.True(existedAtProbeTime);
+    }
+
+    private sealed class DelegateDiskSpaceProbe(Func<string, long> onProbe) : IDiskSpaceProbe
+    {
+        public long GetAvailableFreeSpaceBytes(string directoryPath) => onProbe(directoryPath);
+    }
 }

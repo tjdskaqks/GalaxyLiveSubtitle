@@ -1003,14 +1003,30 @@ public sealed class SettingsActivity : Activity
         }
         catch (Exception ex)
         {
+            var readableError = FormatTransferError(ex);
             RunOnUiThread(() =>
             {
                 _activeDownloads.Remove(descriptor.Id);
+                RefreshFreeStorageLabel();
+                _storageStatusText.Text = $"{_storageStatusText.Text}\n최근 오류: {readableError}";
                 RenderModelCards();
-                Toast.MakeText(this, $"{failurePrefix}: {ex.Message}", ToastLength.Long)?.Show();
+                Toast.MakeText(this, $"{failurePrefix}: {readableError}", ToastLength.Long)?.Show();
             });
         }
     }
+
+    private static string FormatTransferError(Exception ex) => ex switch
+    {
+        InsufficientStorageException storage =>
+            $"저장 공간 부족 (필요: {FormatBytes(storage.RequiredBytes)}, 사용 가능: {FormatBytes(storage.AvailableBytes)})",
+        ModelIntegrityException integrity =>
+            $"SHA-256 무결성 검증 실패 ({integrity.FileName}). 네트워크 안정 후 다시 시도해 주세요.",
+        HttpRequestException http =>
+            $"네트워크 다운로드 오류 ({http.StatusCode?.ToString() ?? "연결 실패"}): {http.Message}",
+        System.OperationCanceledException =>
+            "다운로드가 취소되었습니다.",
+        _ => ex.Message
+    };
 
     private void StartSafImportFlow(ModelDescriptor descriptor)
     {

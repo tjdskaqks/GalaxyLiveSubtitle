@@ -56,15 +56,64 @@ public sealed class FileSystemDiskSpaceProbe : IDiskSpaceProbe
     public long GetAvailableFreeSpaceBytes(string directoryPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
-        var fullPath = Path.GetFullPath(directoryPath);
-        var root = Path.GetPathRoot(fullPath);
-        if (string.IsNullOrWhiteSpace(root))
+        var target = ResolveDriveProbeTarget(directoryPath, OperatingSystem.IsWindows(), Directory.Exists);
+        var drive = new DriveInfo(target);
+        return drive.AvailableFreeSpace;
+    }
+
+    public static string ResolveDriveProbeTarget(
+        string directoryPath,
+        bool isWindows,
+        Func<string, bool> directoryExists)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
+        ArgumentNullException.ThrowIfNull(directoryExists);
+
+        if (isWindows)
         {
-            throw new DirectoryNotFoundException($"Could not determine drive root for '{directoryPath}'.");
+            var fullPath = Path.IsPathRooted(directoryPath) && directoryPath.Length >= 2 && directoryPath[1] == ':'
+                ? directoryPath
+                : Path.GetFullPath(directoryPath);
+            var root = Path.GetPathRoot(fullPath);
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                throw new DirectoryNotFoundException($"Could not determine drive root for '{directoryPath}'.");
+            }
+
+            return root;
         }
 
-        var drive = new DriveInfo(root);
-        return drive.AvailableFreeSpace;
+        // On Unix / Android, Path.GetPathRoot("/data/user/0/...") returns "/" (read-only rootfs = 0 bytes free).
+        // Walk up to the nearest existing directory so statvfs probes the actual /data mount instead of "/".
+        var normalized = directoryPath.Replace('\\', '/');
+        if (normalized.Length > 1)
+        {
+            normalized = normalized.TrimEnd('/');
+        }
+
+        var candidate = normalized;
+        while (!string.IsNullOrEmpty(candidate))
+        {
+            if (directoryExists(candidate))
+            {
+                return candidate;
+            }
+
+            if (candidate == "/")
+            {
+                break;
+            }
+
+            var lastSlash = candidate.LastIndexOf('/');
+            if (lastSlash < 0)
+            {
+                break;
+            }
+
+            candidate = lastSlash == 0 ? "/" : candidate[..lastSlash];
+        }
+
+        return "/";
     }
 }
 

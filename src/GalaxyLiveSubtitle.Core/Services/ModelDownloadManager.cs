@@ -39,8 +39,8 @@ public sealed class ModelDownloadManager
             _diskSpaceProbe,
             _registry,
             descriptor,
-            openPrimaryStreamAsync: token => _httpClient.GetStreamAsync(descriptor.DownloadUrl, token),
-            openCompanionStreamAsync: (companion, token) => _httpClient.GetStreamAsync(companion.DownloadUrl, token),
+            openPrimaryStreamAsync: token => OpenHttpStreamAsync(descriptor.DownloadUrl, token),
+            openCompanionStreamAsync: (companion, token) => OpenHttpStreamAsync(companion.DownloadUrl, token),
             importedViaSaf: false,
             progress,
             ct);
@@ -129,6 +129,23 @@ public sealed class ModelDownloadManager
         return reclaimedBytes;
     }
 
+    private async Task<Stream> OpenHttpStreamAsync(string url, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        try
+        {
+            response.EnsureSuccessStatusCode();
+            var contentStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            return new ResponseDisposingStream(contentStream, response);
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
+    }
+
     private static long CalculateDirectorySize(string directoryPath)
     {
         long total = 0;
@@ -138,5 +155,46 @@ public sealed class ModelDownloadManager
         }
 
         return total;
+    }
+
+    private sealed class ResponseDisposingStream(Stream inner, HttpResponseMessage response) : Stream
+    {
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => inner.CanSeek;
+        public override bool CanWrite => inner.CanWrite;
+        public override long Length => inner.Length;
+        public override long Position
+        {
+            get => inner.Position;
+            set => inner.Position = value;
+        }
+
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => inner.ReadAsync(buffer, cancellationToken);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => inner.ReadAsync(buffer, offset, count, cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+        public override void SetLength(long value) => inner.SetLength(value);
+        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                inner.Dispose();
+                response.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            await inner.DisposeAsync().ConfigureAwait(false);
+            response.Dispose();
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
     }
 }

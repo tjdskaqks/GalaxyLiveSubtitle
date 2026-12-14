@@ -47,7 +47,7 @@ public sealed class SubtitleRuntimeHost
         Directory.CreateDirectory(ModelsRootDirectory);
 
         PreferencesStore = new OverlayPreferencesStore(applicationContext);
-        DiskSpaceProbe = new FileSystemDiskSpaceProbe();
+        DiskSpaceProbe = new AndroidDiskSpaceProbe(applicationContext);
         SafStreamSource = new AndroidSafStreamSource(applicationContext);
         EngineFactory = new DefaultEngineFactory();
 
@@ -67,8 +67,9 @@ public sealed class SubtitleRuntimeHost
 
         _settingsCatalogHttpClient = new HttpClient
         {
-            Timeout = TimeSpan.FromMinutes(15)
+            Timeout = Timeout.InfiniteTimeSpan
         };
+        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.1.1");
 
         ModelManager = new ModelManagerService(
             modelsRootDirectory: ModelsRootDirectory,

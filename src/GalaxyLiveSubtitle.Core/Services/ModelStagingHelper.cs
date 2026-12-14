@@ -10,6 +10,7 @@ internal static class ModelStagingHelper
 {
     public const int StreamBufferSizeBytes = 81920; // 80 KB
     public const double StorageSafetyMarginMultiplier = 1.1;
+    public const long DownloadProgressReportIntervalMs = 100;
 
     private readonly record struct StagedFile(string FileName, string TempPath, string FinalPath, bool IsPrimary);
 
@@ -24,6 +25,7 @@ internal static class ModelStagingHelper
         IProgress<DownloadProgress>? progress,
         CancellationToken ct)
     {
+        Directory.CreateDirectory(modelsRootDirectory);
         EnsureSufficientStorage(diskSpaceProbe, modelsRootDirectory, descriptor, progress);
 
         var versionDir = GetVersionDirectory(modelsRootDirectory, descriptor);
@@ -173,6 +175,8 @@ internal static class ModelStagingHelper
             StreamBufferSizeBytes,
             useAsync: true))
         {
+            var reportedFirstChunk = false;
+            var lastReportedTickMs = Environment.TickCount64;
             int bytesRead;
             while ((bytesRead = await sourceStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
             {
@@ -181,18 +185,25 @@ internal static class ModelStagingHelper
                 await destination.WriteAsync(slice, ct).ConfigureAwait(false);
                 fileBytesWritten += bytesRead;
 
-                var cumulative = bytesBeforeFile + fileBytesWritten;
-                var percentage = totalExpectedBytes > 0
-                    ? Math.Clamp(cumulative * 100.0 / totalExpectedBytes, 0.0, 99.9)
-                    : 0.0;
+                var nowTickMs = Environment.TickCount64;
+                if (progress is not null && (!reportedFirstChunk || nowTickMs - lastReportedTickMs >= DownloadProgressReportIntervalMs))
+                {
+                    reportedFirstChunk = true;
+                    lastReportedTickMs = nowTickMs;
 
-                progress?.Report(new DownloadProgress(
-                    modelId,
-                    fileName,
-                    BytesReceived: cumulative,
-                    TotalBytes: totalExpectedBytes,
-                    Percentage: percentage,
-                    Phase: DownloadPhase.Downloading));
+                    var cumulative = bytesBeforeFile + fileBytesWritten;
+                    var percentage = totalExpectedBytes > 0
+                        ? Math.Clamp(cumulative * 100.0 / totalExpectedBytes, 0.0, 99.9)
+                        : 0.0;
+
+                    progress.Report(new DownloadProgress(
+                        modelId,
+                        fileName,
+                        BytesReceived: cumulative,
+                        TotalBytes: totalExpectedBytes,
+                        Percentage: percentage,
+                        Phase: DownloadPhase.Downloading));
+                }
             }
 
             await destination.FlushAsync(ct).ConfigureAwait(false);
