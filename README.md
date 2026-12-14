@@ -6,17 +6,18 @@
 ![.NET 11 / C# 14](https://img.shields.io/badge/.NET_11_%2F_C%23_14-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 ![Android ARM64](https://img.shields.io/badge/Android_ARM64-Galaxy_Flagship-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![100% On-Device](https://img.shields.io/badge/Inference-100%25_On--Device-0A7E8C?style=flat-square)
-![242 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-242%2F242_Passing-2EA043?style=flat-square)
-![GitHub Release v1.1.0](https://img.shields.io/badge/Release-v1.1.0-1F6FEB?style=flat-square&logo=github)
+![252 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-252%2F252_Passing-2EA043?style=flat-square)
+![GitHub Release v1.2.0](https://img.shields.io/badge/Release-v1.2.0-1F6FEB?style=flat-square&logo=github)
 
 ---
 
 ## 핵심 특징 & 경쟁 앱 대비 강점
 
-| 영역 | GalaxyLiveSubtitle v1.1.0 | 일반 클라우드/번역 자막 앱 |
+| 영역 | GalaxyLiveSubtitle v1.2.0 | 일반 클라우드/번역 자막 앱 |
 | --- | --- | --- |
 | **프라이버시 & 오프라인 추론** | **100% 온디바이스 제로 클라우드 추론** — 오디오·자막 파이프라인에 네트워크(`HttpClient`) 의존성 0개, 비행기 모드에서도 완전 동작 | 오디오·텍스트 외부 서버 전송 필수, 오프라인 동작 불가 또는 과금 제한 |
-| **플러그인 모델 매니저 & Hot-Swap** | 앱 재배포 없이 VAD/STT/MT 모델 다운로드, **Samsung Knox 보안 폴더 SAF 로컬 임포트**, 메모리 안전 **무중단 Hot-Swap**(`Pause → Dispose → Load → Resume`) | 단일 고정 모델 또는 앱 재설치·재시작 필요 |
+| **한국어 릴스/BGM 특화 STT·VAD** | **Whisper Large-v3 Turbo INT8** 기본 탑재 + **320ms Pre-Roll 링버퍼**·**250ms 분할 오버랩**·이중 무음 지연 제거로 빠른 구어체·강한 배경음악에서도 앞음절 잘림 없는 자막 인식 | 일반 VAD 절단으로 첫 음절 누락, BGM 환경에서 한국어 인식률 급락 |
+| **플러그인 모델 매니저 & Hot-Swap** | 앱 재배포 없이 ≤2GB 최신 모델 12종 다운로드, **Samsung Knox 보안 폴더 SAF 로컬 임포트**, **중지 시 활성 모델 즉시 언로드·삭제**, 메모리 안전 **무중단 Hot-Swap**(`Pause → Dispose → Load → Resume`) | 단일 고정 모델 또는 앱 재설치·재시작 필요 |
 | **실시간 대본 히스토리 & 내보내기** | 세션 발화 타임라인 자동 누적(`SubtitleHistoryStore`) 및 원터치 **`.srt` / `.txt` 내보내기**(`SubtitleTranscriptExporter`) | 휘발성 자막만 표시, 자막 파일 추출 미지원 |
 | **듀얼 오디오 소스 & DRM 보호 감지** | 내부 미디어(`AudioPlaybackCapture`) + **마이크 실시간 통역/강의** 모드 전환, DRM 차단 무음 지속 시 자동 안내(`DrmSilenceMonitor`) | 단일 소스 제한, DRM 무음 시 원인 파악 불가 |
 | **언어 제어 & 다중 표시 모드** | 원본 언어 고정(`Auto`/`En`/`Ja`/`Zh`/`Ko`), 한국어 감지 시 MT 자동 우회(Bypass), **이중(원문+번역) / 번역만 / 원문만** 3모드 | 단순 번역 텍스트 고정 출력, 불필요한 재번역 발생 |
@@ -32,8 +33,8 @@
 flowchart LR
     A["오디오 캡처<br/>(AudioPlaybackCapture / 마이크)"] --> B["SIMD 리샘플러 & 감지기<br/>(AudioResampler / Seek / DrmSilenceMonitor)"]
     B --> C["Bounded Channel<br/>(DropOldest 백프레셔)"]
-    C --> D["Silero VAD v5<br/>(DynamicVadChunker)"]
-    D --> E["SenseVoice STT<br/>(언어 분기 / 환각·비속어 필터 / 용어집)"]
+    C --> D["Silero VAD v5<br/>(DynamicVadChunker · 320ms Pre-Roll)"]
+    D --> E["Whisper Turbo / SenseVoice STT<br/>(언어 힌트 전달 · 환각/비속어 필터 · 용어집)"]
     E -->|한국어 Bypass| H["2단 / Roll-up 오버레이<br/>& 대본 히스토리 (.srt/.txt)"]
     E -->|외국어 발화| F["정규화 구문 LRU 캐시<br/>(TranslationLruCache)"]
     F -->|Cache Hit ~0ms| H
@@ -78,25 +79,32 @@ flowchart LR
 
 ---
 
-## 내장 모델 카탈로그 (6종)
+## 내장 모델 카탈로그 (2026 최신 ≤2GB 12종)
 
-`src/GalaxyLiveSubtitle.Core/Resources/default_models_manifest.json`에 선언된 모든 모델은 주 파일 및 동반 파일(`tokens.txt`)의 **SHA-256 해시 검증** 후 원자적으로 설치됩니다.
+`src/GalaxyLiveSubtitle.Core/Resources/default_models_manifest.json`에 선언된 모든 모델은 주 파일 및 동반 파일(`decoder`, `tokens.txt`)의 **SHA-256 해시 검증** 후 원자적으로 설치됩니다.  
+실시간 자막이 **중지**된 상태에서는 현재 활성(Active) 모델도 설정 화면에서 `[삭제]` 버튼으로 안전하게 언로드 후 즉시 삭제할 수 있습니다.
 
 | 모델 ID | 카테고리 | 용량 | 추천 용도 / 요구 사양 | SHA-256 (앞 16자리) | 출처 |
 | --- | :---: | ---: | --- | --- | --- |
-| **`silero-vad-int8`** *(기본)* | VAD | `207.9 KB` (`212,860 B`) | 초경량 INT8 양자화 16kHz 실시간 음성 활동 감지 (최소 RAM 32 MB) | `c36d490aff5ab924...` | [GitHub `k2-fsa/sherpa-onnx`](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.int8.onnx) |
-| `silero-vad-v5` | VAD | `2.21 MB` (`2,313,101 B`) | 표준 정밀도 16kHz 실시간 음성 활동 감지 (최소 RAM 64 MB) | `6b99cbfd39246b67...` | [GitHub `k2-fsa/sherpa-onnx`](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad_v5.onnx) |
-| **`sense-voice-small-int8-20240717`** *(기본)* | STT | `228.15 MB` (`239,233,841 B`)<br/>+ `tokens.txt` (`308.5 KB`) | 한/영/일/중/광둥어 자동 언어 감지 및 저지연 온디바이스 STT (최소 RAM 512 MB) | `c71f0ce00bec95b0...`<br/>(`tokens.txt`: `f449eb28dc567533...`) | [Hugging Face `csukuangfj/sherpa-onnx-sense-voice`](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) |
-| `qwen2.5-0.5b-instruct-q4_0` | MT | `408.87 MB` (`428,730,208 B`) | 초저지연 실시간 자막용 초경량 다국어 → 한국어 번역 (GPU 24 레이어 권장, 최소 RAM 768 MB) | `7671c0c304e6ce5a...` | [Hugging Face `Qwen/Qwen2.5-0.5B-Instruct-GGUF`](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) |
-| **`hy-mt1.5-1.8b-q4_k_m`** *(기본)* | MT | `1.06 GB` (`1,133,080,512 B`) | 실시간 동영상 자막 번역 최적화 기본 GGUF 모델 (GPU 28 레이어 권장, 최소 RAM 2,048 MB) | `4383ac0c3c8e476d...` | [Hugging Face `tencent/HY-MT1.5-1.8B-GGUF`](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF) |
-| `qwen2.5-1.5b-instruct-q4_k_m` | MT | `1.04 GB` (`1,117,320,736 B`) | 범용 경량 다국어 인스트럭트 백업 번역 모델 (GPU 28 레이어 권장, 최소 RAM 2,048 MB) | `6a1a2eb6d15622bf...` | [Hugging Face `Qwen/Qwen2.5-1.5B-Instruct-GGUF`](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) |
+| **`silero-vad-int8`** *(기본)* | VAD | `207.9 KB` | 초경량 INT8 양자화 16kHz 실시간 음성 활동 감지 (RAM 32 MB) | `c36d490aff5ab924...` | [GitHub `k2-fsa/sherpa-onnx`](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.int8.onnx) |
+| `silero-vad-v5` | VAD | `2.21 MB` | 표준 정밀도 16kHz 실시간 음성 활동 감지 (RAM 64 MB) | `6b99cbfd39246b67...` | [GitHub `k2-fsa/sherpa-onnx`](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad_v5.onnx) |
+| **`whisper-large-v3-turbo-int8`** *(기본)* | STT | `988.6 MB`<br/>(Encoder+Decoder+Tokens) | **한국어 릴스·BGM 최강 추천** — 빠른 구어체·강한 배경음악 환경 최고 정확도 (RAM 1.5 GB) | `b02dcdf54f348741...` | [HF `csukuangfj/sherpa-onnx-whisper-turbo`](https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo) |
+| `sense-voice-small-fp32-20240717` | STT | `894.5 MB`<br/>(+ `tokens.txt`) | INT8 양자화 손실을 제거한 FP32 무손실 초고속 다국어(한/영/일/중) STT (RAM 1.5 GB) | `977016bd9c79f9eb...` | [HF `csukuangfj/sherpa-onnx-sense-voice`](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) |
+| `whisper-small-int8` | STT | `358.1 MB`<br/>(Encoder+Decoder+Tokens) | 경량 용량으로 BGM 저항성과 한국어 정확도 균형을 맞춘 Whisper Small INT8 (RAM 768 MB) | `4cbe7b22fa9026b8...` | [HF `csukuangfj/sherpa-onnx-whisper-small`](https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small) |
+| `sense-voice-small-int8-20240717` | STT | `228.5 MB`<br/>(+ `tokens.txt`) | 초경량·초저지연 다국어 + 사운드 이벤트 태그(`[웃음]` 등) 인식 (RAM 512 MB) | `c71f0ce00bec95b0...` | [HF `csukuangfj/sherpa-onnx-sense-voice`](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) |
+| **`hy-mt1.5-1.8b-q6_k`** *(기본)* | MT | `1.37 GiB` | WMT24++/Flores-200 최상위 번역 전용 1.8B Q6_K + **공식 Hunyuan 번역 프롬프트** (RAM 2.5 GB) | `c3819200ab9a79cb...` | [HF `tencent/HY-MT1.5-1.8B-GGUF`](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF) |
+| `hy-mt1.5-1.8b-q8_0` | MT | `1.78 GiB` | ≤2GB 예산 내 무손실급 정밀도 최상위 번역 전용 모델 (갤럭시 플래그십 12GB+ RAM 추천) | `6789b06d0902f2f5...` | [HF `tencent/HY-MT1.5-1.8B-GGUF`](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF) |
+| `hy-mt1.5-1.8b-q4_k_m` | MT | `1.06 GiB` | 경량 고속 번역 전용 모델 (공식 Hunyuan 번역 프롬프트, RAM 2 GB) | `4383ac0c3c8e476d...` | [HF `tencent/HY-MT1.5-1.8B-GGUF`](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF) |
+| `qwen3.5-2b-q6_k` | MT | `1.47 GiB` | 2026 최신 **Qwen 3.5 2B** (Q6_K, `<think>\n\n</think>` 즉답 모드) 범용 다국어 번역 (RAM 2.5 GB) | `fc90339420b42988...` | [HF `unsloth/Qwen3.5-2B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF) |
+| `qwen3.5-0.8b-q4_0` | MT | `483.7 MB` | 2026 최신 **Qwen 3.5 0.8B** (ARM64 Q4_0 커널 최적화 + 즉답 모드) 초저지연 번역 (RAM 1 GB) | `444406ddd926550c...` | [HF `unsloth/Qwen3.5-0.8B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF) |
+| `exaone-4.0-1.2b-q8_0` | MT | `1.27 GiB` | **LG EXAONE 4.0 1.2B** (Q8_0, 공식 EXAONE 템플릿) 영어 → 자연스러운 한국어 구어체 번역 특화 (RAM 2 GB) | `cc0b2a3f447e134c...` | [HF `LGAI-EXAONE/EXAONE-4.0-1.2B-GGUF`](https://huggingface.co/LGAI-EXAONE/EXAONE-4.0-1.2B-GGUF) |
 
 ---
 
 ## 설치 및 사용 가이드 (Samsung Galaxy)
 
 ### 1. APK 설치
-1. [GitHub Releases (`v1.1.0`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.1.0)에서 `GalaxyLiveSubtitle-v1.1.0-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
+1. [GitHub Releases (`v1.2.0`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.2.0)에서 `GalaxyLiveSubtitle-v1.2.0-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
 2. 필요 시 `SHA256SUMS.txt`로 APK 무결성을 확인합니다.
 
 ### 2. 필수 권한 허용
@@ -105,7 +113,8 @@ flowchart LR
 - **알림 (`POST_NOTIFICATIONS`)**: 백그라운드 포그라운드 서비스 제어 및 상태 표시
 
 ### 3. 모델 준비 (직접 다운로드 또는 Samsung Knox 보안 폴더 SAF 임포트)
-- **온라인 다운로드**: 앱 내 `모델 매니저`에서 기본 3종(`silero-vad-int8`, `sense-voice-small-int8-20240717`, `hy-mt1.5-1.8b-q4_k_m`)을 원터치로 다운로드하면 SHA-256 검증 후 자동 활성화됩니다.
+- **온라인 다운로드**: 앱 내 `모델 매니저`에서 기본 3종(`silero-vad-int8`, `whisper-large-v3-turbo-int8`, `hy-mt1.5-1.8b-q6_k`)을 원터치로 다운로드하면 SHA-256 검증 후 자동 활성화됩니다. (초저지연 우선 시 `sense-voice-small-int8` + `qwen3.5-0.8b-q4_0` 조합 권장)
+- **한국어 릴스/쇼츠 권장 설정**: 언어 힌트를 `한국어(ko)`로 고정하고 STT 모델을 `Whisper Large-v3 Turbo (INT8)`로 활성화하면 번역 단계를 생략하고 강한 BGM 환경에서도 높은 한국어 자막 정확도를 얻을 수 있습니다.
 - **Samsung Knox 보안 폴더 / 오프라인 SAF 로컬 임포트**:
   - 네트워크가 차단된 환경이나 Knox 보안 폴더 내부에서는 PC 등에서 미리 내려받은 `.onnx`, `tokens.txt`, `.gguf` 파일을 Android 파일 선택기(SAF, `ACTION_OPEN_DOCUMENT`)로 선택해 앱 전용 내부 저장소로 바로 임포트할 수 있습니다 (`MANAGE_EXTERNAL_STORAGE` 권한 불필요).
 
@@ -128,7 +137,7 @@ cd GalaxyLiveSubtitle
 # 2. .NET 11 / JDK 21 / Android SDK 환경 변수 주입 (PowerShell 5.1+)
 . .\scripts\use-env.ps1
 
-# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (242개 테스트)
+# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (252개 테스트)
 dotnet test tests/GalaxyLiveSubtitle.Tests/GalaxyLiveSubtitle.Tests.csproj --nologo
 
 # 4. Release 솔루션 빌드 + 서명된 Android ARM64 APK / AAB 패키징
@@ -156,9 +165,9 @@ GalaxyLiveSubtitle/
 │   ├── GalaxyLiveSubtitle.Core/                 # net11.0 순수 핵심 라이브러리 (UI/Android 비의존)
 │   │   ├── Abstractions/                        # VAD / STT / MT / Time / UI Sink 인터페이스
 │   │   ├── Audio/                               # SIMD AudioResampler, Seek, DrmSilenceMonitor, Bounded Channel
-│   │   ├── Engines/                             # Sherpa-ONNX VAD/STT, LLamaSharp BatchedExecutor KV-Fork 번역기
-│   │   ├── Inference/                           # SubtitleOrchestrator, DynamicVadChunker, LRU Cache, Glossary, Filter, Preset
-│   │   ├── Models/ & Resources/                 # 모델 도메인 타입 & default_models_manifest.json (6종)
+│   │   ├── Engines/                             # Sherpa-ONNX VAD/Whisper/SenseVoice, LLamaSharp BatchedExecutor KV-Fork 번역기
+│   │   ├── Inference/                           # SubtitleOrchestrator, DynamicVadChunker(Pre-Roll), LRU Cache, Glossary, Filter, Preset
+│   │   ├── Models/ & Resources/                 # 모델 도메인 타입 & default_models_manifest.json (12종, ≤2GB)
 │   │   ├── Serialization/                       # System.Text.Json Source Generator (CoreJsonContext)
 │   │   ├── Services/                            # ModelManager, DownloadManager, SafModelImporter, HotSwapCoordinator
 │   │   ├── Transcript/                          # SubtitleHistoryStore & .srt/.txt Exporter
@@ -170,7 +179,7 @@ GalaxyLiveSubtitle/
 │       ├── Runtime/                             # SubtitleRuntimeHost (화면 꺼짐 자동 일시정지 & 라이프사이클)
 │       └── Services/                            # AudioCaptureForegroundService, SubtitleTileService (퀵 타일)
 └── tests/
-    └── GalaxyLiveSubtitle.Tests/                # 242개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
+    └── GalaxyLiveSubtitle.Tests/                # 252개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
 ```
 
 ### 참고 문서

@@ -121,7 +121,8 @@ public sealed class ModelCatalogPresenterTests
         var cards = ModelCatalogPresenter.BuildCards(
             catalogModels: [MtPrimaryDescriptor, MtBackupDescriptor],
             installedModels: [CreateInstalled(MtPrimaryDescriptor), installed],
-            activeSelection: new ActiveModelSelection(null, null, MtPrimaryDescriptor.Id));
+            activeSelection: new ActiveModelSelection(null, null, MtPrimaryDescriptor.Id),
+            isPipelineRunning: true);
 
         var activeCard = Assert.Single(cards, c => c.Descriptor.Id == MtPrimaryDescriptor.Id);
         var inactiveCard = Assert.Single(cards, c => c.Descriptor.Id == MtBackupDescriptor.Id);
@@ -226,9 +227,24 @@ public sealed class ModelCatalogPresenterTests
         var omniCards = ModelCatalogPresenter.BuildCards(
             catalogModels: [omniDescriptor],
             installedModels: [omniInstalled],
-            activeSelection: new ActiveModelSelection(null, omniDescriptor.Id, null));
+            activeSelection: new ActiveModelSelection(null, omniDescriptor.Id, null),
+            isPipelineRunning: true);
         var omniCard = Assert.Single(omniCards);
         Assert.Equal(ModelInstallStatus.Active, omniCard.Status);
         Assert.False(omniCard.CanDelete);
+    }
+
+    [Fact]
+    public void BuildCards_ActiveModel_AllowsDeletionWhenPipelineIsStopped()
+    {
+        var cards = ModelCatalogPresenter.BuildCards(
+            catalogModels: [MtPrimaryDescriptor],
+            installedModels: [CreateInstalled(MtPrimaryDescriptor)],
+            activeSelection: new ActiveModelSelection(null, null, MtPrimaryDescriptor.Id),
+            isPipelineRunning: false);
+
+        var activeCard = Assert.Single(cards);
+        Assert.Equal(ModelInstallStatus.Active, activeCard.Status);
+        Assert.True(activeCard.CanDelete);
     }
 }

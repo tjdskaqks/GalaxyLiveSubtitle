@@ -676,7 +676,11 @@ public sealed class SettingsActivity : Activity
     }
 
     private void OnRuntimeStateChanged(object? sender, bool isRunning)
-        => RunOnUiThread(RefreshPermissionAndRuntimeViews);
+        => RunOnUiThread(() =>
+        {
+            RefreshPermissionAndRuntimeViews();
+            RenderModelCards();
+        });
 
     private void OnDrmSuspectedChanged(object? sender, bool isDrmSuspected)
         => RunOnUiThread(() => RefreshDrmBanner(isDrmSuspected));
@@ -832,7 +836,8 @@ public sealed class SettingsActivity : Activity
             catalogModels: _manifest.Models,
             installedModels: _installedModels,
             activeSelection: _host.ActiveSelection,
-            activeDownloads: _activeDownloads);
+            activeDownloads: _activeDownloads,
+            isPipelineRunning: _host.IsRunning);
 
         ModelCategory? currentGroup = null;
         foreach (var card in cards)
@@ -1114,15 +1119,16 @@ public sealed class SettingsActivity : Activity
     {
         try
         {
-            var deleted = await _host.ModelManager.DeleteModelVersionAsync(record.ModelId, record.Version).ConfigureAwait(false);
+            var deleted = await _host.DeleteInstalledModelAsync(record).ConfigureAwait(false);
             _installedModels = await _host.RefreshInstalledModelsSnapshotAsync().ConfigureAwait(false);
             RunOnUiThread(() =>
             {
+                RefreshPermissionAndRuntimeViews();
                 RefreshFreeStorageLabel();
                 RenderModelCards();
                 Toast.MakeText(
                     this,
-                    deleted ? $"'{record.ModelId}' 삭제 완료" : "활성 모델은 삭제할 수 없습니다.",
+                    deleted ? $"'{record.ModelId}' 언로드 및 삭제 완료" : "삭제할 모델을 찾지 못했습니다.",
                     ToastLength.Short)?.Show();
             });
         }

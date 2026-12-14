@@ -55,6 +55,23 @@ public sealed class ModelManagerService : IDisposable
     public Task<bool> DeleteModelVersionAsync(string modelId, string version, CancellationToken ct = default)
         => Downloader.DeleteModelVersionAsync(modelId, version, HotSwap.IsModelActive, ct);
 
+    public async Task<bool> UnloadAndDeleteModelVersionAsync(
+        string modelId,
+        string version,
+        ModelCategory category,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(modelId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(version);
+
+        if (HotSwap.IsModelActive(modelId))
+        {
+            await HotSwap.UnloadSlotAsync(category, ct).ConfigureAwait(false);
+        }
+
+        return await Downloader.DeleteModelVersionAsync(modelId, version, HotSwap.IsModelActive, ct).ConfigureAwait(false);
+    }
+
     public Task<long> CleanupObsoleteVersionsAsync(string modelId, string keepVersion, CancellationToken ct = default)
         => Downloader.CleanupObsoleteVersionsAsync(modelId, keepVersion, ct);
 

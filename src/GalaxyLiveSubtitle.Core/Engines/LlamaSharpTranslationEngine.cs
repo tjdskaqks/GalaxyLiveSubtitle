@@ -22,6 +22,9 @@ public sealed record LlamaTranslationOptions(
     public static readonly IReadOnlyList<string> DefaultAntiPrompts =
     [
         "<|im_end|>",
+        "[|endofturn|]",
+        "<｜hy_place▁holder▁no▁2｜>",
+        "<｜hy_User｜>",
         "\n\n",
         "<|endoftext|>"
     ];
@@ -34,14 +37,18 @@ public sealed record LlamaModelLoadSpec(
     int Threads);
 
 /// <summary>
-/// Pure managed helper that splits ChatML prompts into an invariant system prefix (pinned once in KV cache)
-/// and a per-utterance user turn suffix (forked via zero-copy <see cref="Conversation.Fork"/>).
+/// Pure managed helper that splits ChatML, EXAONE 4.0, and Tencent Hunyuan (HY-MT1.5) prompts into an
+/// invariant instruction prefix (pinned once in KV cache) and a per-utterance user turn suffix
+/// (forked via zero-copy <see cref="Conversation.Fork"/>).
 /// </summary>
 public static class LlamaPromptSplitter
 {
-    private const string UserTurnMarker = "<|im_start|>user";
+    private const string ChatMlUserMarker = "<|im_start|>user";
+    private const string ChatMlEndMarker = "<|im_end|>";
+    private const string ExaoneUserMarker = "[|user|]";
+    private const string ExaoneEndMarker = "[|endofturn|]";
+    private const string HunyuanUserMarker = "<｜hy_User｜>";
     private const string ContextHeaderMarker = "Recent subtitle context:";
-    private const string ImEndMarker = "<|im_end|>";
 
     public static (string SystemPrefix, string UserTurnPrompt) SplitSystemPrefixAndUserTurn(string fullPrompt)
     {
@@ -50,33 +57,71 @@ public static class LlamaPromptSplitter
             return (string.Empty, string.Empty);
         }
 
-        var userIdx = fullPrompt.IndexOf(UserTurnMarker, StringComparison.Ordinal);
-        if (userIdx <= 0)
+        if (TrySplitRoleTaggedPrompt(fullPrompt, ChatMlUserMarker, ChatMlEndMarker, out var chatPrefix, out var chatTurn))
         {
-            return (string.Empty, fullPrompt);
+            return (chatPrefix, chatTurn);
         }
 
-        // If sliding-window context sits inside the system block before <|im_start|>user,
+        if (TrySplitRoleTaggedPrompt(fullPrompt, ExaoneUserMarker, ExaoneEndMarker, out var exaonePrefix, out var exaoneTurn))
+        {
+            return (exaonePrefix, exaoneTurn);
+        }
+
+        if (fullPrompt.StartsWith(HunyuanUserMarker, StringComparison.Ordinal))
+        {
+            var firstNewLine = fullPrompt.IndexOf('\n');
+            if (firstNewLine > HunyuanUserMarker.Length && firstNewLine + 1 < fullPrompt.Length)
+            {
+                var splitIndex = firstNewLine + 1;
+                return (fullPrompt[..splitIndex], fullPrompt[splitIndex..]);
+            }
+        }
+
+        return (string.Empty, fullPrompt);
+    }
+
+    private static bool TrySplitRoleTaggedPrompt(
+        string fullPrompt,
+        string userTurnMarker,
+        string endOfTurnMarker,
+        out string systemPrefix,
+        out string userTurnPrompt)
+    {
+        var userIdx = fullPrompt.IndexOf(userTurnMarker, StringComparison.Ordinal);
+        if (userIdx <= 0)
+        {
+            systemPrefix = string.Empty;
+            userTurnPrompt = string.Empty;
+            return false;
+        }
+
+        // If sliding-window context sits inside the system block before the user turn marker,
         // split before the context header so the static instruction prefix stays 100% invariant across turns.
         var contextIdx = fullPrompt.IndexOf(ContextHeaderMarker, 0, userIdx, StringComparison.Ordinal);
         if (contextIdx > 0)
         {
-            return (fullPrompt[..contextIdx], fullPrompt[contextIdx..]);
+            systemPrefix = fullPrompt[..contextIdx];
+            userTurnPrompt = fullPrompt[contextIdx..];
+            return true;
         }
 
-        // Align turn 1 (empty context) with turn 2+ by splitting right before the closing <|im_end|>
-        // preceding <|im_start|>user so both turns share the exact same KV-cached prefix bytes.
-        var imEndIdx = fullPrompt.LastIndexOf(ImEndMarker, userIdx, StringComparison.Ordinal);
-        if (imEndIdx > 0)
+        // Align turn 1 (empty context) with turn 2+ by splitting right before the closing turn marker
+        // preceding the user marker so both turns share the exact same KV-cached prefix bytes.
+        var endIdx = fullPrompt.LastIndexOf(endOfTurnMarker, userIdx, StringComparison.Ordinal);
+        if (endIdx > 0)
         {
-            var betweenStart = imEndIdx + ImEndMarker.Length;
+            var betweenStart = endIdx + endOfTurnMarker.Length;
             if (fullPrompt.AsSpan(betweenStart, userIdx - betweenStart).IsWhiteSpace())
             {
-                return (fullPrompt[..imEndIdx], fullPrompt[imEndIdx..]);
+                systemPrefix = fullPrompt[..endIdx];
+                userTurnPrompt = fullPrompt[endIdx..];
+                return true;
             }
         }
 
-        return (fullPrompt[..userIdx], fullPrompt[userIdx..]);
+        systemPrefix = fullPrompt[..userIdx];
+        userTurnPrompt = fullPrompt[userIdx..];
+        return true;
     }
 }
 

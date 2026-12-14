@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "updatedAt": "2026-12-13T00:00:00Z",
+  "updatedAt": "2026-12-14T12:00:00Z",
   "models": [
     {
       "id": "silero-vad-int8",
@@ -37,19 +37,49 @@
       "companionFiles": []
     },
     {
-      "id": "sense-voice-small-int8-20240717",
-      "name": "SenseVoice Small (INT8)",
+      "id": "whisper-large-v3-turbo-int8",
+      "name": "Whisper Large-v3 Turbo (INT8 · 릴스/BGM 최강 추천)",
       "category": "stt",
       "engineType": "SherpaOnnx",
-      "version": "20240717",
-      "fileName": "model.int8.onnx",
-      "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx",
-      "sizeBytes": 239233841,
-      "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+      "version": "v3-turbo-int8",
+      "fileName": "turbo-encoder.int8.onnx",
+      "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-encoder.int8.onnx",
+      "sizeBytes": 674716297,
+      "sha256": "b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b",
       "isDefault": true,
       "recommendedGpuLayerCount": 0,
-      "minRamMb": 512,
-      "description": "한/영/일/중/광둥어 자동 언어 감지 및 저지연 온디바이스 음성 인식 모델",
+      "minRamMb": 1536,
+      "description": "강한 배경음악(BGM)·릴스·한국어 구어체에서 최상위 인식 정확도를 제공하는 Whisper Large-v3 Turbo INT8",
+      "supportedLanguages": ["ko", "en", "ja", "zh", "yue"],
+      "companionFiles": [
+        {
+          "fileName": "turbo-decoder.int8.onnx",
+          "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-decoder.int8.onnx",
+          "sizeBytes": 361080764,
+          "sha256": "20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547"
+        },
+        {
+          "fileName": "turbo-tokens.txt",
+          "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-tokens.txt",
+          "sizeBytes": 816730,
+          "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+        }
+      ]
+    },
+    {
+      "id": "sense-voice-small-fp32-20240717",
+      "name": "SenseVoice Small (FP32 무손실 고속)",
+      "category": "stt",
+      "engineType": "SherpaOnnx",
+      "version": "20240717-fp32",
+      "fileName": "model.onnx",
+      "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.onnx",
+      "sizeBytes": 937617178,
+      "sha256": "977016bd9c79f9eb343430b5cc305e07ab64d5212dff41b0dcfa1694bee9a8cb",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 0,
+      "minRamMb": 1536,
+      "description": "INT8 양자화 손실을 제거한 FP32 풀정밀도 고속 다국어(한/영/일/중) STT 모델",
       "supportedLanguages": ["ko", "en", "ja", "zh", "yue"],
       "companionFiles": [
         {
@@ -61,26 +91,98 @@
       ]
     },
     {
-      "id": "qwen2.5-0.5b-instruct-q4_0",
-      "name": "Qwen 2.5 0.5B Instruct (Q4_0 초고속)",
+      "id": "whisper-small-int8",
+      "name": "Whisper Small (INT8 경량 BGM 대응)",
+      "category": "stt",
+      "engineType": "SherpaOnnx",
+      "version": "small-int8",
+      "fileName": "small-encoder.int8.onnx",
+      "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-encoder.int8.onnx",
+      "sizeBytes": 112442483,
+      "sha256": "4cbe7b22fa9026b843b60a68640c747de05bafb1a11b57edc0e66c232d9f33a9",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 0,
+      "minRamMb": 768,
+      "description": "가벼운 용량(358MB)으로 BGM 저항성과 한국어 인식 밸런스를 갖춘 경량 Whisper 모델",
+      "supportedLanguages": ["ko", "en", "ja", "zh", "yue"],
+      "companionFiles": [
+        {
+          "fileName": "small-decoder.int8.onnx",
+          "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-decoder.int8.onnx",
+          "sizeBytes": 262226114,
+          "sha256": "acad50b5c782696e91b55914cc5ab4f756f1532f76e22aa6fc615f39fb69a8ee"
+        },
+        {
+          "fileName": "small-tokens.txt",
+          "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-tokens.txt",
+          "sizeBytes": 816730,
+          "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+        }
+      ]
+    },
+    {
+      "id": "sense-voice-small-int8-20240717",
+      "name": "SenseVoice Small (INT8 초저지연)",
+      "category": "stt",
+      "engineType": "SherpaOnnx",
+      "version": "20240717",
+      "fileName": "model.int8.onnx",
+      "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx",
+      "sizeBytes": 239233841,
+      "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 0,
+      "minRamMb": 512,
+      "description": "228MB 초경량·초저지연 다국어(한/영/일/중/광둥어) 및 사운드 이벤트 태그 인식 모델",
+      "supportedLanguages": ["ko", "en", "ja", "zh", "yue"],
+      "companionFiles": [
+        {
+          "fileName": "tokens.txt",
+          "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt",
+          "sizeBytes": 315894,
+          "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
+        }
+      ]
+    },
+    {
+      "id": "hy-mt1.5-1.8b-q6_k",
+      "name": "HY-MT 1.5 1.8B (Q6_K · 번역 품질 기본 추천)",
       "category": "mt",
       "engineType": "LlamaCpp",
-      "version": "2.5.0-q4_0",
-      "fileName": "qwen2.5-0.5b-instruct-q4_0.gguf",
-      "downloadUrl": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_0.gguf",
-      "sizeBytes": 428730208,
-      "sha256": "7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed",
-      "isDefault": false,
-      "recommendedGpuLayerCount": 24,
-      "minRamMb": 768,
-      "description": "저지연 실시간 자막에 최적화된 초고속 경량 다국어 -> 한국어 번역 GGUF 모델",
+      "version": "1.5.0-q6_k",
+      "fileName": "HY-MT1.5-1.8B-Q6_K.gguf",
+      "downloadUrl": "https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/resolve/main/HY-MT1.5-1.8B-Q6_K.gguf",
+      "sizeBytes": 1474785216,
+      "sha256": "c3819200ab9a79cb29b9a05ce8920e2eb01ae7ce520094fc5b57356494f3c641",
+      "isDefault": true,
+      "recommendedGpuLayerCount": 28,
+      "minRamMb": 2560,
+      "description": "WMT24++/Flores-200 최상위 번역 전용 1.8B 모델 (Q6_K 고정밀 + 공식 Hunyuan 번역 프롬프트)",
       "supportedLanguages": ["en", "ja", "zh", "yue", "ko"],
       "companionFiles": [],
-      "promptTemplate": "<|im_start|>system\nTranslate the spoken {source_lang} video line into natural, concise Korean subtitles. Output ONLY the Korean translation with no explanations.\n{context_block}<|im_end|>\n<|im_start|>user\n{source_text}<|im_end|>\n<|im_start|>assistant\n"
+      "promptTemplate": "<｜hy_User｜>Translate the following {source_lang} segment into Korean, without additional explanation.\n{context_block}{source_text}<｜hy_Assistant｜>"
+    },
+    {
+      "id": "hy-mt1.5-1.8b-q8_0",
+      "name": "HY-MT 1.5 1.8B (Q8_0 · 2GB급 무손실 최상위)",
+      "category": "mt",
+      "engineType": "LlamaCpp",
+      "version": "1.5.0-q8_0",
+      "fileName": "HY-MT1.5-1.8B-Q8_0.gguf",
+      "downloadUrl": "https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/resolve/main/HY-MT1.5-1.8B-Q8_0.gguf",
+      "sizeBytes": 1908528288,
+      "sha256": "6789b06d0902f2f5312c0e1703d56ccbddfcfb6c653d22519b7c720f7db9a98e",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 28,
+      "minRamMb": 3072,
+      "description": "1.78GB Q8_0 무손실급 정밀도 번역 전용 모델 (갤럭시 플래그십 12GB+ RAM 추천)",
+      "supportedLanguages": ["en", "ja", "zh", "yue", "ko"],
+      "companionFiles": [],
+      "promptTemplate": "<｜hy_User｜>Translate the following {source_lang} segment into Korean, without additional explanation.\n{context_block}{source_text}<｜hy_Assistant｜>"
     },
     {
       "id": "hy-mt1.5-1.8b-q4_k_m",
-      "name": "HY-MT 1.5 1.8B (Q4_K_M)",
+      "name": "HY-MT 1.5 1.8B (Q4_K_M · 고속 번역)",
       "category": "mt",
       "engineType": "LlamaCpp",
       "version": "1.5.0",
@@ -88,31 +190,67 @@
       "downloadUrl": "https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/resolve/main/HY-MT1.5-1.8B-Q4_K_M.gguf",
       "sizeBytes": 1133080512,
       "sha256": "4383ac0c3c8e476de98ff979c2a3f069f8c4fb385e7860cf2d28da896cc477c7",
-      "isDefault": true,
-      "recommendedGpuLayerCount": 28,
-      "minRamMb": 2048,
-      "description": "실시간 동영상 자막 번역에 최적화된 경량 다국어 -> 한국어 번역 GGUF 모델",
-      "supportedLanguages": ["en", "ja", "zh", "yue", "ko"],
-      "companionFiles": [],
-      "promptTemplate": "<|im_start|>system\nYou are a real-time video subtitle translator. Translate the spoken {source_lang} line into natural, concise Korean subtitles. Output ONLY the Korean translation with no notes or explanations.\n{context_block}<|im_end|>\n<|im_start|>user\n{source_text}<|im_end|>\n<|im_start|>assistant\n"
-    },
-    {
-      "id": "qwen2.5-1.5b-instruct-q4_k_m",
-      "name": "Qwen 2.5 1.5B Instruct (Q4_K_M)",
-      "category": "mt",
-      "engineType": "LlamaCpp",
-      "version": "2.5.0",
-      "fileName": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
-      "downloadUrl": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
-      "sizeBytes": 1117320736,
-      "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
       "isDefault": false,
       "recommendedGpuLayerCount": 28,
       "minRamMb": 2048,
-      "description": "범용 경량 다국어 인스트럭트 GGUF 백업 번역 모델",
+      "description": "1.06GB 경량 고속 번역 전용 모델 (공식 Hunyuan 번역 프롬프트 적용)",
       "supportedLanguages": ["en", "ja", "zh", "yue", "ko"],
       "companionFiles": [],
-      "promptTemplate": "<|im_start|>system\nTranslate the following {source_lang} video dialogue into natural Korean subtitles. Keep it concise and output only the translated Korean subtitle.\n{context_block}<|im_end|>\n<|im_start|>user\n{source_text}<|im_end|>\n<|im_start|>assistant\n"
+      "promptTemplate": "<｜hy_User｜>Translate the following {source_lang} segment into Korean, without additional explanation.\n{context_block}{source_text}<｜hy_Assistant｜>"
+    },
+    {
+      "id": "qwen3.5-2b-q6_k",
+      "name": "Qwen 3.5 2B (Q6_K · 2026 최신 다국어)",
+      "category": "mt",
+      "engineType": "LlamaCpp",
+      "version": "3.5.0-q6_k",
+      "fileName": "Qwen3.5-2B-Q6_K.gguf",
+      "downloadUrl": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q6_K.gguf",
+      "sizeBytes": 1574961408,
+      "sha256": "fc90339420b4298887aafb307a4291c55440b730133bbffe6ba9630503dcb548",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 28,
+      "minRamMb": 2560,
+      "description": "2026년 최신 Qwen 3.5 2B(Q6_K, 1.50GB) · no-think 프리필로 즉답 다국어 번역",
+      "supportedLanguages": ["en", "ja", "zh", "yue", "ko"],
+      "companionFiles": [],
+      "promptTemplate": "<|im_start|>system\nTranslate the spoken {source_lang} video line into natural, concise Korean subtitles. Output ONLY the Korean translation with no explanations.\n{context_block}<|im_end|>\n<|im_start|>user\n{source_text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n"
+    },
+    {
+      "id": "qwen3.5-0.8b-q4_0",
+      "name": "Qwen 3.5 0.8B (Q4_0 · 2026 초고속 KleidiAI)",
+      "category": "mt",
+      "engineType": "LlamaCpp",
+      "version": "3.5.0-q4_0",
+      "fileName": "Qwen3.5-0.8B-Q4_0.gguf",
+      "downloadUrl": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf",
+      "sizeBytes": 507154688,
+      "sha256": "444406ddd926550c724ec18d5120a9d40ded44908a063b0e66e9a7e5464c652c",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 24,
+      "minRamMb": 1024,
+      "description": "484MB 초저지연 Qwen 3.5 0.8B(ARM64 Q4_0 커널 최적화 + no-think 즉답)",
+      "supportedLanguages": ["en", "ja", "zh", "yue", "ko"],
+      "companionFiles": [],
+      "promptTemplate": "<|im_start|>system\nTranslate the spoken {source_lang} video line into natural, concise Korean subtitles. Output ONLY the Korean translation with no explanations.\n{context_block}<|im_end|>\n<|im_start|>user\n{source_text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n"
+    },
+    {
+      "id": "exaone-4.0-1.2b-q8_0",
+      "name": "LG EXAONE 4.0 1.2B (Q8_0 · 한국어 구어체 특화)",
+      "category": "mt",
+      "engineType": "LlamaCpp",
+      "version": "4.0.0-q8_0",
+      "fileName": "EXAONE-4.0-1.2B-Q8_0.gguf",
+      "downloadUrl": "https://huggingface.co/LGAI-EXAONE/EXAONE-4.0-1.2B-GGUF/resolve/main/EXAONE-4.0-1.2B-Q8_0.gguf",
+      "sizeBytes": 1363939616,
+      "sha256": "cc0b2a3f447e134cafd2853104d06227122cc280f4c9fee8c90172066174ef04",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 28,
+      "minRamMb": 2048,
+      "description": "LG AI Research 한국어 네이티브 1.2B Q8_0 (영->한 자연스러운 구어체·존댓말 번역 특화)",
+      "supportedLanguages": ["en", "ko"],
+      "companionFiles": [],
+      "promptTemplate": "[|system|]\nYou are a real-time video subtitle translator. Translate the spoken {source_lang} line into natural, concise Korean subtitles. Output ONLY the Korean translation.\n{context_block}[|endofturn|]\n[|user|]\n{source_text}\n[|endofturn|]\n[|assistant|]\n<thought>\n\n</thought>\n"
     }
   ]
 }

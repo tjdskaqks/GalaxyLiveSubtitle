@@ -151,6 +151,73 @@ public sealed class DynamicVadChunkerTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new DynamicVadChunker(options));
     }
 
+    [Fact]
+    public void ProcessFrame_PreRollRingBuffer_PreservesLeadingSpeechSyllablesBeforeVadTrigger()
+    {
+        var options = new VadChunkingOptions(
+            SampleRateHz: SampleRateHz,
+            SilenceFlushMs: 350,
+            MaxUtteranceMs: 4_500,
+            MinUtteranceMs: 180,
+            PreRollMs: 320,
+            SplitOverlapMs: 0);
+
+        using var chunker = new DynamicVadChunker(options);
+        using var vad = new ScriptedVadEngine(speechFrames: false);
+
+        // Feed 200ms (3,200 samples) of leading onset while Silero VAD hasn't triggered yet
+        var onset = CreateSamples(3_200, 0.15f);
+        Assert.Empty(chunker.ProcessFrame(onset, vad));
+
+        // Now VAD flips to speech for 300ms (4,800 samples)
+        vad.NextIsSpeech = true;
+        var speech = CreateSamples(4_800, 0.6f);
+        Assert.Empty(chunker.ProcessFrame(speech, vad));
+
+        // 350ms silence flushes chunk containing BOTH 200ms pre-roll onset AND 300ms speech
+        vad.NextIsSpeech = false;
+        var chunks = chunker.ProcessFrame(CreateSamples(5_600, 0f), vad);
+
+        var chunk = Assert.Single(chunks);
+        Assert.Equal(3_200 + 4_800, chunk.Length);
+        Assert.Equal(0.15f, chunk[0], precision: 4);
+        Assert.Equal(0.6f, chunk[3_200], precision: 4);
+    }
+
+    [Fact]
+    public void ProcessFrame_ForcedMaxUtteranceSplit_CarriesSplitOverlapIntoNextChunk()
+    {
+        var options = new VadChunkingOptions(
+            SampleRateHz: SampleRateHz,
+            SilenceFlushMs: 350,
+            MaxUtteranceMs: 1_000, // 16,000 samples
+            MinUtteranceMs: 180,
+            PreRollMs: 0,
+            SplitOverlapMs: 250); // 4,000 samples overlap
+
+        using var chunker = new DynamicVadChunker(options);
+        using var vad = new ScriptedVadEngine(speechFrames: true);
+
+        // First 750ms (12,000 samples) = 0.2f, last 250ms (4,000 samples) = 0.9f
+        Assert.Empty(chunker.ProcessFrame(CreateSamples(12_000, 0.2f), vad));
+        var firstEmit = chunker.ProcessFrame(CreateSamples(4_000, 0.9f), vad);
+
+        var firstChunk = Assert.Single(firstEmit);
+        Assert.Equal(16_000, firstChunk.Length);
+        // 250ms (4,000 samples) overlap carried into next chunk so boundary words aren't sliced in half
+        Assert.Equal(4_000, chunker.BufferedSampleCount);
+        Assert.True(chunker.IsInSpeech);
+
+        // Next 200ms speech + 350ms silence emits overlap + new speech
+        Assert.Empty(chunker.ProcessFrame(CreateSamples(3_200, 0.4f), vad));
+        vad.NextIsSpeech = false;
+        var secondEmit = chunker.ProcessFrame(CreateSamples(5_600, 0f), vad);
+        var secondChunk = Assert.Single(secondEmit);
+        Assert.Equal(4_000 + 3_200, secondChunk.Length);
+        Assert.Equal(0.9f, secondChunk[0], precision: 4);
+        Assert.Equal(0.4f, secondChunk[4_000], precision: 4);
+    }
+
     private sealed class ScriptedVadEngine(bool speechFrames) : IVadEngine
     {
         public bool NextIsSpeech { get; set; } = speechFrames;

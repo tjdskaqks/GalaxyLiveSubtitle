@@ -17,6 +17,12 @@ public interface ISttEngine : IDisposable
 {
     string ModelId { get; }
     Task<SttTranscriptionResult> TranscribeAsync(ReadOnlyMemory<float> samples16kMono, CancellationToken ct = default);
+
+    Task<SttTranscriptionResult> TranscribeAsync(
+        ReadOnlyMemory<float> samples16kMono,
+        string? languageHint,
+        CancellationToken ct = default)
+        => TranscribeAsync(samples16kMono, ct);
 }
 
 public interface ITranslationEngine : IDisposable

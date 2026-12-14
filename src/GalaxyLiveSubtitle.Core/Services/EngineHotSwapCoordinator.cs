@@ -76,6 +76,44 @@ public sealed class EngineHotSwapCoordinator : IDisposable
             attachNew: engine => Volatile.Write(ref _activeTranslationEngine, engine),
             ct);
 
+    public async Task UnloadSlotAsync(ModelCategory category, CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        await _swapLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+            await _pipelineGate.PauseAndDrainAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (category.SupportsVad())
+                {
+                    Interlocked.Exchange(ref _activeVadEngine, null)?.Dispose();
+                }
+
+                if (category.SupportsStt())
+                {
+                    Interlocked.Exchange(ref _activeSttEngine, null)?.Dispose();
+                }
+
+                if (category.SupportsTranslation())
+                {
+                    Interlocked.Exchange(ref _activeTranslationEngine, null)?.Dispose();
+                }
+            }
+            finally
+            {
+                _pipelineGate.Resume();
+            }
+        }
+        finally
+        {
+            _swapLock.Release();
+        }
+    }
+
     private Task<TEngine> SwapSlotAsync<TEngine>(
         ModelCategory targetSlot,
         InstalledModelRecord newModel,

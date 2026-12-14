@@ -45,7 +45,8 @@ public static class ModelCatalogPresenter
         IReadOnlyList<ModelDescriptor> catalogModels,
         IReadOnlyList<InstalledModelRecord> installedModels,
         ActiveModelSelection activeSelection,
-        IReadOnlyDictionary<string, DownloadProgress>? activeDownloads = null)
+        IReadOnlyDictionary<string, DownloadProgress>? activeDownloads = null,
+        bool isPipelineRunning = false)
     {
         ArgumentNullException.ThrowIfNull(catalogModels);
         ArgumentNullException.ThrowIfNull(installedModels);
@@ -99,7 +100,8 @@ public static class ModelCatalogPresenter
 
             var canAcquire = !isDownloading && !isActive && !hasMatchingCatalogVersion;
             var canActivateHotSwap = status == ModelInstallStatus.Installed;
-            var canDelete = status == ModelInstallStatus.Installed;
+            var canDelete = status == ModelInstallStatus.Installed
+                            || (status == ModelInstallStatus.Active && !isPipelineRunning);
 
             cards.Add(new ModelCardViewState(
                 Descriptor: descriptor,

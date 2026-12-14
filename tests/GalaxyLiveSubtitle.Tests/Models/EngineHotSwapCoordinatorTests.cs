@@ -240,4 +240,25 @@ public sealed class EngineHotSwapCoordinatorTests
             => Task.FromResult("안녕");
         public void Dispose() => timeline.Enqueue($"Dispose:{modelId}");
     }
+
+    [Fact]
+    public async Task UnloadSlotAsync_PausesDisposesClearsAndResumesInOrder()
+    {
+        var timeline = new ConcurrentQueue<string>();
+        var gate = new RecordingGate(timeline);
+        var factory = new RecordingEngineFactory(timeline);
+        using var coordinator = new EngineHotSwapCoordinator(factory, gate);
+
+        var (rec, desc) = TestModelFixtures.CreateModelFixture("mt-unload", ModelCategory.Mt, ModelEngineType.LlamaCpp);
+        await coordinator.SwapTranslationEngineAsync(rec, desc);
+        Assert.Equal("mt-unload", coordinator.ActiveTranslationModelId);
+
+        while (timeline.TryDequeue(out _)) { }
+
+        await coordinator.UnloadSlotAsync(ModelCategory.Mt);
+
+        Assert.Null(coordinator.ActiveTranslationEngine);
+        Assert.Null(coordinator.ActiveTranslationModelId);
+        Assert.Equal(["Pause", "Dispose:mt-unload", "Resume"], timeline.ToArray());
+    }
 }

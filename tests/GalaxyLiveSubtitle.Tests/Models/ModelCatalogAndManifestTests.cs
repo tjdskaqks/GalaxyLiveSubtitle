@@ -21,7 +21,7 @@ public sealed class ModelManifestParserTests
         var manifest = ModelManifestParser.Parse(json);
 
         Assert.Equal("1.0", manifest.SchemaVersion);
-        Assert.Equal(6, manifest.Models.Count);
+        Assert.Equal(12, manifest.Models.Count);
 
         var vadInt8 = Assert.Single(manifest.Models, m => m.Id == "silero-vad-int8");
         Assert.Equal(ModelCategory.Vad, vadInt8.Category);
@@ -33,18 +33,22 @@ public sealed class ModelManifestParserTests
         Assert.Equal("Silero VAD v5", vad.DisplayName);
         Assert.Equal(2313101L, vad.FileSizeBytes);
 
+        var whisperTurbo = Assert.Single(manifest.Models, m => m.Id == "whisper-large-v3-turbo-int8");
+        Assert.Equal(ModelCategory.Stt, whisperTurbo.Category);
+        Assert.Equal(2, whisperTurbo.CompanionFiles.Count);
+
         var stt = Assert.Single(manifest.Models, m => m.Id == "sense-voice-small-int8-20240717");
         Assert.Equal(ModelCategory.Stt, stt.Category);
         var companion = Assert.Single(stt.CompanionFiles);
         Assert.Equal("tokens.txt", companion.FileName);
         Assert.Equal(315894L, companion.FileSizeBytes);
 
-        var mtFast = Assert.Single(manifest.Models, m => m.Id == "qwen2.5-0.5b-instruct-q4_0");
+        var mtFast = Assert.Single(manifest.Models, m => m.Id == "qwen3.5-0.8b-q4_0");
         Assert.Equal(ModelCategory.Mt, mtFast.Category);
         Assert.Equal(24, mtFast.RecommendedGpuLayerCount);
-        Assert.Equal(428730208L, mtFast.FileSizeBytes);
+        Assert.Equal(507154688L, mtFast.FileSizeBytes);
 
-        var mt = Assert.Single(manifest.Models, m => m.Id == "hy-mt1.5-1.8b-q4_k_m");
+        var mt = Assert.Single(manifest.Models, m => m.Id == "hy-mt1.5-1.8b-q6_k");
         Assert.Equal(ModelCategory.Mt, mt.Category);
         Assert.Equal(ModelEngineType.LlamaCpp, mt.EngineType);
         Assert.Equal(28, mt.RecommendedGpuLayerCount);
@@ -230,7 +234,7 @@ public sealed class ModelCatalogServiceTests : IDisposable
 
         var manifest = await service.LoadCatalogAsync();
 
-        Assert.Equal(6, manifest.Models.Count);
+        Assert.Equal(12, manifest.Models.Count);
         Assert.Contains(manifest.Models, m => m.Id == "silero-vad-v5");
     }
 
@@ -244,7 +248,7 @@ public sealed class ModelCatalogServiceTests : IDisposable
 
         var manifest = await service.LoadCatalogAsync();
 
-        Assert.Equal(6, manifest.Models.Count);
+        Assert.Equal(12, manifest.Models.Count);
         Assert.Contains(manifest.Models, m => m.Id == "hy-mt1.5-1.8b-q4_k_m");
     }
 

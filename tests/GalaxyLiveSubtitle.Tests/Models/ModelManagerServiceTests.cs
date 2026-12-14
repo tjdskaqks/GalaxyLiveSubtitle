@@ -117,4 +117,47 @@ public sealed class ModelManagerServiceTests : IDisposable
         await manager.ActivateModelAsync(rec, desc);
         Assert.Equal("knox-stt", manager.HotSwap.ActiveSttModelId);
     }
+
+    [Fact]
+    public async Task UnloadAndDeleteModelVersionAsync_UnloadsActiveModelAndDeletesFiles()
+    {
+        var mtBytes = TestModelFixtures.CreateDeterministicPayload(4096, seed: 303);
+        var desc = new ModelDescriptor(
+            Id: "removable-mt",
+            DisplayName: "Removable MT",
+            Category: ModelCategory.Mt,
+            EngineType: ModelEngineType.LlamaCpp,
+            Version: "1.0.0",
+            DownloadUrl: "https://cdn.example.com/rem.gguf",
+            FileName: "rem.gguf",
+            FileSizeBytes: mtBytes.Length,
+            Sha256: TestModelFixtures.ComputeSha256(mtBytes),
+            PromptTemplate: "Translate: {source_text}");
+
+        using var httpClient = new HttpClient(StubHttpMessageHandler.FromRoutes(new Dictionary<string, byte[]>
+        {
+            [desc.DownloadUrl] = mtBytes
+        }));
+
+        var timeline = new ConcurrentQueue<string>();
+        using var manager = new ModelManagerService(
+            modelsRootDirectory: _root,
+            httpClient: httpClient,
+            diskSpaceProbe: new TestModelFixtures.StubDiskSpaceProbe(50_000_000),
+            safStreamSource: new TestModelFixtures.DictionarySafStreamSource(new Dictionary<string, byte[]>()),
+            engineFactory: new EngineHotSwapCoordinatorTests.RecordingEngineFactory(timeline),
+            pipelineGate: new EngineHotSwapCoordinatorTests.RecordingGate(timeline));
+
+        var rec = await manager.DownloadModelAsync(desc);
+        await manager.ActivateModelAsync(rec, desc);
+        Assert.True(manager.HotSwap.IsModelActive(desc.Id));
+
+        var deleted = await manager.UnloadAndDeleteModelVersionAsync(desc.Id, desc.Version, desc.Category);
+
+        Assert.True(deleted);
+        Assert.False(manager.HotSwap.IsModelActive(desc.Id));
+        Assert.Null(manager.HotSwap.ActiveTranslationEngine);
+        Assert.False(File.Exists(rec.PrimaryFilePath));
+        Assert.Empty(await manager.GetInstalledModelsAsync());
+    }
 }

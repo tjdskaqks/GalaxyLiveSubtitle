@@ -47,5 +47,5 @@ public sealed record PerformancePresetProfile(
     };
 
     public VadChunkingOptions ToVadChunkingOptions(int sampleRateHz = 16_000, int minUtteranceMs = 180)
-        => new(sampleRateHz, SilenceFlushMs, MaxUtteranceMs, minUtteranceMs);
+        => new(sampleRateHz, SilenceFlushMs, MaxUtteranceMs, minUtteranceMs, PreRollMs: 320, SplitOverlapMs: 250);
 }

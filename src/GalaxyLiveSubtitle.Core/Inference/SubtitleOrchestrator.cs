@@ -338,10 +338,13 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(runCt, seekToken);
         var utteranceCt = linkedCts.Token;
 
+        var config = Volatile.Read(ref _runtimeConfig);
+        var sttLangHint = MapSttLanguageHint(config.LanguageHint);
+
         SttTranscriptionResult sttResult;
         try
         {
-            sttResult = await sttEngine.TranscribeAsync(speechChunk, utteranceCt).ConfigureAwait(false);
+            sttResult = await sttEngine.TranscribeAsync(speechChunk, sttLangHint, utteranceCt).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!runCt.IsCancellationRequested)
         {
@@ -353,7 +356,6 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             return;
         }
 
-        var config = Volatile.Read(ref _runtimeConfig);
         var parsed = SenseVoiceOutputParser.Parse(sttResult, config.LanguageHint);
         var filteredStt = SubtitleTextFilter.FilterSttOutput(sttResult.RawText, parsed.CleanText, config.FilterOptions);
         if (filteredStt.IsSuppressed || string.IsNullOrWhiteSpace(filteredStt.Text))
@@ -795,6 +797,15 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         tcs.SetResult();
         return tcs;
     }
+
+    private static string? MapSttLanguageHint(SpokenLanguageHint hint) => hint switch
+    {
+        SpokenLanguageHint.Ko => "ko",
+        SpokenLanguageHint.En => "en",
+        SpokenLanguageHint.Ja => "ja",
+        SpokenLanguageHint.Zh => "zh",
+        _ => null
+    };
 
     private readonly record struct FadeOutToken(long UtteranceId, long Epoch);
 

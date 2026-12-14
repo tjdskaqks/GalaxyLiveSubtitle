@@ -69,7 +69,7 @@ public sealed class SubtitleRuntimeHost
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
-        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.1.1");
+        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.2.0");
 
         ModelManager = new ModelManagerService(
             modelsRootDirectory: ModelsRootDirectory,
@@ -315,6 +315,37 @@ public sealed class SubtitleRuntimeHost
             var profile = PerformancePresetProfile.Resolve(RuntimePreferences.Preset);
             llamaEngine.SetMaxTokens(profile.MaxTokens);
         }
+    }
+
+    public async Task<bool> DeleteInstalledModelAsync(
+        InstalledModelRecord record,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+
+        var isActive = HotSwap.IsModelActive(record.ModelId);
+        if (isActive && IsRunning)
+        {
+            throw new InvalidOperationException("실시간 자막 실행 중에는 활성 모델을 삭제할 수 없습니다. 자막을 중지한 뒤 삭제해 주세요.");
+        }
+
+        bool deleted;
+        if (isActive)
+        {
+            deleted = await ModelManager
+                .UnloadAndDeleteModelVersionAsync(record.ModelId, record.Version, record.Category, ct)
+                .ConfigureAwait(false);
+            PreferencesStore.SaveActiveModelId(record.Category, null);
+        }
+        else
+        {
+            deleted = await ModelManager
+                .DeleteModelVersionAsync(record.ModelId, record.Version, ct)
+                .ConfigureAwait(false);
+        }
+
+        await RefreshInstalledModelsSnapshotAsync(ct).ConfigureAwait(false);
+        return deleted;
     }
 
     public async Task TryAutoActivateInstalledModelsAsync(CancellationToken ct = default)

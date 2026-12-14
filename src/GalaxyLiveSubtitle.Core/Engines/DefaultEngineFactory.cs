@@ -7,16 +7,19 @@ public sealed class DefaultEngineFactory : IEngineFactory
 {
     private readonly SherpaOnnxVadOptions? _vadOptions;
     private readonly SherpaOnnxSenseVoiceOptions? _sttOptions;
+    private readonly SherpaOnnxWhisperOptions? _whisperOptions;
     private readonly LlamaTranslationOptions? _translationOptions;
 
     public DefaultEngineFactory(
         SherpaOnnxVadOptions? vadOptions = null,
         SherpaOnnxSenseVoiceOptions? sttOptions = null,
-        LlamaTranslationOptions? translationOptions = null)
+        LlamaTranslationOptions? translationOptions = null,
+        SherpaOnnxWhisperOptions? whisperOptions = null)
     {
         _vadOptions = vadOptions;
         _sttOptions = sttOptions;
         _translationOptions = translationOptions;
+        _whisperOptions = whisperOptions;
     }
 
     public Task<IVadEngine> CreateVadEngineAsync(
@@ -63,10 +66,21 @@ public sealed class DefaultEngineFactory : IEngineFactory
         }
 
         var tokensPath = ResolveTokensPath(model, descriptor);
+        var whisperDecoderPath = TryResolveWhisperDecoderPath(model);
 
         return Task.Run<ISttEngine>(() =>
         {
             ct.ThrowIfCancellationRequested();
+            if (!string.IsNullOrWhiteSpace(whisperDecoderPath))
+            {
+                return new SherpaOnnxWhisperSttEngine(
+                    model.ModelId,
+                    model.PrimaryFilePath,
+                    whisperDecoderPath,
+                    tokensPath,
+                    _whisperOptions);
+            }
+
             return new SherpaOnnxSenseVoiceSttEngine(
                 model.ModelId,
                 model.PrimaryFilePath,
@@ -136,5 +150,25 @@ public sealed class DefaultEngineFactory : IEngineFactory
 
         throw new FileNotFoundException(
             $"Companion 'tokens.txt' file for STT model '{model.ModelId}' was not found in CompanionFilePaths or alongside '{model.PrimaryFilePath}'.");
+    }
+
+    public static string? TryResolveWhisperDecoderPath(InstalledModelRecord model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+
+        if (model.CompanionFilePaths is { Count: > 0 })
+        {
+            foreach (var (fileName, path) in model.CompanionFilePaths)
+            {
+                if (fileName.Contains("decoder", StringComparison.OrdinalIgnoreCase) &&
+                    fileName.EndsWith(".onnx", StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(path))
+                {
+                    return path;
+                }
+            }
+        }
+
+        return null;
     }
 }

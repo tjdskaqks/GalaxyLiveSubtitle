@@ -4,9 +4,9 @@ using SherpaOnnx;
 namespace GalaxyLiveSubtitle.Core.Engines;
 
 public sealed record SherpaOnnxVadOptions(
-    float Threshold = 0.45f,
-    float MinSilenceDurationSeconds = 0.35f,
-    float MinSpeechDurationSeconds = 0.18f,
+    float Threshold = 0.50f,
+    float MinSilenceDurationSeconds = 0.10f,
+    float MinSpeechDurationSeconds = 0.10f,
     float MaxSpeechDurationSeconds = 4.5f,
     int WindowSize = 512,
     int SampleRate = 16_000,

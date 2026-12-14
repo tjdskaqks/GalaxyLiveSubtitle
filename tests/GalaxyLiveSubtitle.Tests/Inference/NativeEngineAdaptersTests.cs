@@ -14,14 +14,34 @@ public sealed class NativeEngineAdaptersTests
         var config = SherpaOnnxVadEngine.BuildConfig("/models/silero_vad.onnx");
 
         Assert.Equal("/models/silero_vad.onnx", config.SileroVad.Model);
-        Assert.Equal(0.45f, config.SileroVad.Threshold, precision: 3);
-        Assert.Equal(0.35f, config.SileroVad.MinSilenceDuration, precision: 3);
-        Assert.Equal(0.18f, config.SileroVad.MinSpeechDuration, precision: 3);
+        Assert.Equal(0.50f, config.SileroVad.Threshold, precision: 3);
+        Assert.Equal(0.10f, config.SileroVad.MinSilenceDuration, precision: 3);
+        Assert.Equal(0.10f, config.SileroVad.MinSpeechDuration, precision: 3);
         Assert.Equal(4.5f, config.SileroVad.MaxSpeechDuration, precision: 3);
         Assert.Equal(512, config.SileroVad.WindowSize);
         Assert.Equal(16_000, config.SampleRate);
         Assert.Equal(1, config.NumThreads);
         Assert.Equal("cpu", config.Provider);
+    }
+
+    [Fact]
+    public void SherpaOnnxWhisperSttEngine_BuildConfig_SetsWhisperTurboMultilingualDefaults()
+    {
+        var config = SherpaOnnxWhisperSttEngine.BuildConfig(
+            encoderPath: "/models/turbo-encoder.int8.onnx",
+            decoderPath: "/models/turbo-decoder.int8.onnx",
+            tokensPath: "/models/turbo-tokens.txt");
+
+        Assert.Equal(16_000, config.FeatConfig.SampleRate);
+        Assert.Equal(80, config.FeatConfig.FeatureDim);
+        Assert.Equal("/models/turbo-encoder.int8.onnx", config.ModelConfig.Whisper.Encoder);
+        Assert.Equal("/models/turbo-decoder.int8.onnx", config.ModelConfig.Whisper.Decoder);
+        Assert.Equal("/models/turbo-tokens.txt", config.ModelConfig.Tokens);
+        Assert.Equal("transcribe", config.ModelConfig.Whisper.Task);
+        Assert.Equal(string.Empty, config.ModelConfig.Whisper.Language);
+        Assert.Equal(300, config.ModelConfig.Whisper.TailPaddings);
+        Assert.Equal(4, config.ModelConfig.NumThreads);
+        Assert.Equal("cpu", config.ModelConfig.Provider);
     }
 
     [Fact]
@@ -64,6 +84,9 @@ public sealed class NativeEngineAdaptersTests
         Assert.Contains("<|im_end|>", inferenceParams.AntiPrompts);
         Assert.Contains("\n\n", inferenceParams.AntiPrompts);
         Assert.Contains("<|endoftext|>", inferenceParams.AntiPrompts);
+        Assert.Contains("[|endofturn|]", inferenceParams.AntiPrompts);
+        Assert.Contains("<｜hy_place▁holder▁no▁2｜>", inferenceParams.AntiPrompts);
+        Assert.Contains("<｜hy_User｜>", inferenceParams.AntiPrompts);
 
         Assert.IsType<LLama.Sampling.GreedySamplingPipeline>(inferenceParams.SamplingPipeline);
 
@@ -108,6 +131,45 @@ public sealed class NativeEngineAdaptersTests
         var (plainPrefix, plainTurn) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn("Translate: Hello");
         Assert.Equal(string.Empty, plainPrefix);
         Assert.Equal("Translate: Hello", plainTurn);
+    }
+
+    [Fact]
+    public void LlamaPromptSplitter_SplitsExaoneAndHunyuanTemplatesIntoInvariantKvPrefix()
+    {
+        var context = new SlidingWindowTranslationContext(maxSentences: 2);
+
+        // 1. Official EXAONE 4.0 template
+        const string exaoneTemplate =
+            "[|system|]\nTranslate the spoken {source_lang} line into natural Korean subtitles. Output ONLY the Korean translation.\n{context_block}[|endofturn|]\n[|user|]\n{source_text}\n[|endofturn|]\n[|assistant|]\n<thought>\n\n</thought>\n";
+        var ex1 = context.BuildPrompt(exaoneTemplate, DetectedLanguage.En, "Good morning.");
+        context.Add("Good morning.", "좋은 아침이에요.");
+        var ex2 = context.BuildPrompt(exaoneTemplate, DetectedLanguage.En, "Let's go!");
+
+        var (exP1, exU1) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(ex1);
+        var (exP2, exU2) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(ex2);
+        Assert.Equal(ex1, exP1 + exU1);
+        Assert.Equal(ex2, exP2 + exU2);
+        Assert.NotEmpty(exP1);
+        Assert.Equal(exP1, exP2);
+        Assert.Contains("[|system|]", exP1);
+        Assert.Contains("Let's go!", exU2);
+
+        // 2. Official Tencent HY-MT1.5 Hunyuan template
+        context.Clear();
+        const string hunyuanTemplate =
+            "<｜hy_User｜>Translate the following {source_lang} segment into Korean, without additional explanation.\n{context_block}{source_text}<｜hy_Assistant｜>";
+        var hy1 = context.BuildPrompt(hunyuanTemplate, DetectedLanguage.En, "Hold on!");
+        context.Add("Hold on!", "잠깐만요!");
+        var hy2 = context.BuildPrompt(hunyuanTemplate, DetectedLanguage.En, "Watch out!");
+
+        var (hyP1, hyU1) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(hy1);
+        var (hyP2, hyU2) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(hy2);
+        Assert.Equal(hy1, hyP1 + hyU1);
+        Assert.Equal(hy2, hyP2 + hyU2);
+        Assert.NotEmpty(hyP1);
+        Assert.Equal(hyP1, hyP2);
+        Assert.Contains("<｜hy_User｜>", hyP1);
+        Assert.Contains("Watch out!", hyU2);
     }
 
     [Fact]
@@ -227,6 +289,33 @@ public sealed class NativeEngineAdaptersTests
         File.Delete(tokensFile);
         Assert.Throws<FileNotFoundException>(() =>
             DefaultEngineFactory.ResolveTokensPath(recordWithSiblingFallback, descriptor));
+
+        // Whisper decoder companion detection routes to Whisper engine
+        var encoderFile = tempDir.Combine("turbo-encoder.int8.onnx");
+        var decoderFile = tempDir.Combine("turbo-decoder.int8.onnx");
+        var whisperTokens = tempDir.Combine("turbo-tokens.txt");
+        await File.WriteAllTextAsync(encoderFile, "enc");
+        await File.WriteAllTextAsync(decoderFile, "dec");
+        await File.WriteAllTextAsync(whisperTokens, "a 0\n");
+
+        var whisperRecord = new InstalledModelRecord(
+            ModelId: "whisper-large-v3-turbo-int8",
+            Category: ModelCategory.Stt,
+            EngineType: ModelEngineType.SherpaOnnx,
+            Version: "1.0",
+            PrimaryFilePath: encoderFile,
+            CompanionFilePaths: new Dictionary<string, string>
+            {
+                ["turbo-decoder.int8.onnx"] = decoderFile,
+                ["turbo-tokens.txt"] = whisperTokens
+            },
+            InstalledAtUtc: DateTimeOffset.UtcNow,
+            TotalSizeBytes: 10,
+            ImportedViaSaf: false);
+
+        Assert.Equal(decoderFile, DefaultEngineFactory.TryResolveWhisperDecoderPath(whisperRecord));
+        Assert.Null(DefaultEngineFactory.TryResolveWhisperDecoderPath(recordWithCompanion));
+        Assert.Equal(whisperTokens, DefaultEngineFactory.ResolveTokensPath(whisperRecord, descriptor));
 
         // Wrong engine type for MT throws NotSupportedException
         var factory = new DefaultEngineFactory();
