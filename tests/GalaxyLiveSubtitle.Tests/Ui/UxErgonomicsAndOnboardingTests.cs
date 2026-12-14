@@ -208,7 +208,15 @@ public sealed class UxErgonomicsAndOnboardingTests
         var manifest = ModelManifestParser.Parse(DefaultManifestResource.ReadJson());
         var presetsEmpty = ModelPresetCatalog.BuildPresets(manifest.Models, [], ActiveModelSelection.Empty);
 
-        Assert.Equal(3, presetsEmpty.Count);
+        Assert.Equal(5, presetsEmpty.Count);
+        var jaBest = Assert.Single(presetsEmpty, p => p.Id == ModelPresetCatalog.JapaneseSecretModeBestId);
+        Assert.Contains(jaBest.Models, static m => m.Id == "haas-ja-v1.0-int8");
+        Assert.Contains(jaBest.Models, static m => m.Id == "hy-mt3-1.8b-q8_0");
+
+        var jaLite = Assert.Single(presetsEmpty, p => p.Id == ModelPresetCatalog.JapaneseLiteFastId);
+        Assert.Contains(jaLite.Models, static m => m.Id == "reazonspeech-k2-v2-ja-en-int8");
+        Assert.Contains(jaLite.Models, static m => m.Id == "hy-mt3-1.8b-q4_k_m");
+
         var reels = Assert.Single(presetsEmpty, p => p.Id == ModelPresetCatalog.KoreanReelsBestId);
         Assert.Equal(3, reels.MissingModels.Count);
         Assert.False(reels.IsFullyInstalled);
@@ -235,7 +243,7 @@ public sealed class UxErgonomicsAndOnboardingTests
         // Category filter and installed total size helpers
         var allCards = ModelCatalogPresenter.BuildCards(manifest.Models, installed, active);
         var sttOnly = ModelCatalogPresenter.FilterByCategory(allCards, ModelCategory.Stt);
-        Assert.Equal(4, sttOnly.Count);
+        Assert.Equal(7, sttOnly.Count);
         Assert.All(sttOnly, c => Assert.Equal(ModelCategory.Stt, c.Descriptor.Category));
         Assert.Equal(allCards.Count, ModelCatalogPresenter.FilterByCategory(allCards, null).Count);
         Assert.Equal(reels.TotalRequiredBytes, ModelCatalogPresenter.CalculateInstalledTotalBytes(installed));

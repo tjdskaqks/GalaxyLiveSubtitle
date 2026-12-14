@@ -92,10 +92,14 @@ public sealed class SettingsActivity : Activity
     private TextView _runtimeStatusBadge = null!;
     private LinearLayout _readinessChecklistContainer = null!;
     private LinearLayout _drmWarningBanner = null!;
+    private Action<int> _setViewingProfileSelection = null!;
+    private TextView _viewingProfileDescView = null!;
+    private Button _viewingProfileModelCta = null!;
     private Action<int> _setAudioSourceSelection = null!;
     private Action<int> _setLanguageHintSelection = null!;
     private Action<int> _setPresetSelection = null!;
     private Switch _autoFallbackSwitch = null!;
+    private Switch _micBoostSwitch = null!;
 
     // Tab 1: Style & Live WYSIWYG Preview
     private LinearLayout _previewSubtitleBox = null!;
@@ -298,6 +302,9 @@ public sealed class SettingsActivity : Activity
         _drmWarningBanner = BuildDrmWarningBanner();
         tab.AddView(_drmWarningBanner);
 
+        // 1-Tap Viewing Profile Focus Block (Everyday Secret Mode / Japanese / Reels / Live)
+        tab.AddView(BuildViewingProfileCard());
+
         // Quick Controls Focus Block (Connected Button Groups & Choice Chips replacing Spinners)
         var controlsCard = AndroidUiFactory.CreateSectionCard(this);
         controlsCard.AddView(AndroidUiFactory.CreateSectionHeader(this, "빠른 실행 · 음성 설정"));
@@ -318,10 +325,14 @@ public sealed class SettingsActivity : Activity
 
         var (langChips, setLang) = AndroidUiFactory.CreateScrollableChipRow(
             this,
-            "원본 음성 언어 힌트 (한국어 릴스는 '한국어' 고정 추천)",
+            "원본 음성 언어 힌트 (일본어 영상은 '일본어', 릴스는 '한국어' 고정 추천)",
             LanguageHintOptions,
             (int)_host.RuntimePreferences.LanguageHint,
-            pos => _host.UpdateRuntimePreferences(p => p with { LanguageHint = (SpokenLanguageHint)pos }),
+            pos =>
+            {
+                _host.UpdateRuntimePreferences(p => p with { LanguageHint = (SpokenLanguageHint)pos });
+                UpdateLiveStylePreview(_host.StyleSettings);
+            },
             () => _suppressUiEvents);
         _setLanguageHintSelection = setLang;
         controlsCard.AddView(langChips);
@@ -343,14 +354,119 @@ public sealed class SettingsActivity : Activity
             () => _suppressUiEvents);
         controlsCard.AddView(_autoFallbackSwitch);
 
+        _micBoostSwitch = AndroidUiFactory.CreateToggleSwitch(
+            this,
+            "스피커 수음 자동 증폭 (비밀모드 작은 볼륨 보정)",
+            isChecked => _host.UpdateRuntimePreferences(p => p with { MicrophoneSpeakerBoost = isChecked }),
+            () => _suppressUiEvents);
+        controlsCard.AddView(_micBoostSwitch);
+
         controlsCard.AddView(AndroidUiFactory.CreateTextView(
             this,
-            "비밀모드나 삼성 동영상 앱이 OS 정책으로 내부 오디오를 차단하면 3초 내 감지해 기기 스피커 재생음을 마이크로 자동 수음합니다. (오디오 권한 허용·스피커 재생 시)\n팁: 갤럭시 빠른 설정창(퀵 타일)에 '실시간 번역 자막'을 추가하면 어느 앱에서든 원탭 실행할 수 있습니다.",
+            "평상시 삼성 브라우저 비밀모드를 자주 쓴다면 위 '🔒 비밀모드·일본어' 프로필을 선택한 뒤 갤럭시 빠른 설정창(퀵 타일)을 누르세요. 화면 녹화 팝업 없이 스피커 수음(+자동 증폭)으로 즉시 시작됩니다.",
             12f,
             AndroidUiFactory.TextMuted));
 
         tab.AddView(controlsCard);
         return tab;
+    }
+
+    private LinearLayout BuildViewingProfileCard()
+    {
+        var card = AndroidUiFactory.CreateSectionCard(this);
+        card.AddView(AndroidUiFactory.CreateHeaderRow(
+            this,
+            AndroidUiFactory.CreateSectionHeader(this, "시청 프로필 (원탭 즉시 최적화)"),
+            AndroidUiFactory.CreatePillBadge(this, "비밀모드 최적화", Color.Rgb(30, 58, 138), Color.Rgb(191, 219, 254))));
+
+        var chipLabels = ViewingProfileCatalog.Profiles.Select(static p => p.ShortChipLabel).ToArray();
+        var (chipsRow, setProfileIdx) = AndroidUiFactory.CreateScrollableChipRow(
+            this,
+            null,
+            chipLabels,
+            ResolveActiveViewingProfileIndex(_host.RuntimePreferences, _host.StyleSettings),
+            ApplyViewingProfileByIndex,
+            () => _suppressUiEvents);
+        _setViewingProfileSelection = setProfileIdx;
+        card.AddView(chipsRow);
+
+        _viewingProfileDescView = AndroidUiFactory.CreateTextView(
+            this,
+            "시청 환경에 맞는 프로필을 선택하면 오디오 소스·언어 힌트·자막 위치가 한 번에 맞춰집니다.",
+            12f,
+            AndroidUiFactory.TextSecondary);
+        _viewingProfileDescView.SetPadding(0, AndroidUiFactory.DpToPx(this, 6), 0, AndroidUiFactory.DpToPx(this, 8));
+        card.AddView(_viewingProfileDescView);
+
+        _viewingProfileModelCta = AndroidUiFactory.CreateActionButton(this, "이 프로필의 추천 모델 조합 보기", Color.Rgb(14, 74, 110), compact: true);
+        _viewingProfileModelCta.Click += (_, _) =>
+        {
+            AndroidUiFactory.PerformSemanticHaptic(_viewingProfileModelCta, SemanticHapticType.Confirm);
+            SelectTab(TabModels, withHaptic: false);
+        };
+        card.AddView(_viewingProfileModelCta, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent));
+
+        return card;
+    }
+
+    private void ApplyViewingProfileByIndex(int index)
+    {
+        if (index < 0 || index >= ViewingProfileCatalog.Profiles.Count)
+        {
+            return;
+        }
+
+        var profile = ViewingProfileCatalog.Profiles[index];
+        _host.UpdateRuntimePreferences(profile.ApplyToPreferences);
+        _host.UpdateStyleSettings(profile.ApplyToStyle);
+        SyncViewingProfileSummary(_host.RuntimePreferences, _host.StyleSettings);
+        Toast.MakeText(this, $"'{profile.Title}' 프로필을 적용했습니다.", ToastLength.Short)?.Show();
+    }
+
+    private static int ResolveActiveViewingProfileIndex(
+        SubtitleRuntimePreferences prefs,
+        OverlayStyleSettings style)
+    {
+        var matchedId = ViewingProfileCatalog.MatchActiveProfileId(prefs, style);
+        if (string.IsNullOrWhiteSpace(matchedId))
+        {
+            return -1;
+        }
+
+        for (var i = 0; i < ViewingProfileCatalog.Profiles.Count; i++)
+        {
+            if (string.Equals(ViewingProfileCatalog.Profiles[i].Id, matchedId, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private void SyncViewingProfileSummary(
+        SubtitleRuntimePreferences prefs,
+        OverlayStyleSettings style)
+    {
+        var idx = ResolveActiveViewingProfileIndex(prefs, style);
+        _setViewingProfileSelection(idx);
+        if (idx >= 0)
+        {
+            var profile = ViewingProfileCatalog.Profiles[idx];
+            _viewingProfileDescView.Text = profile.Description;
+
+            var isRecommendedActive = _manifest is not null &&
+                ModelPresetCatalog.BuildPresets(_manifest.Models, _installedModels, _host.ActiveSelection)
+                    .Any(p => string.Equals(p.Id, profile.RecommendedModelPresetId, StringComparison.OrdinalIgnoreCase) && p.IsFullyActive);
+            _viewingProfileModelCta.Visibility = isRecommendedActive ? ViewStates.Gone : ViewStates.Visible;
+        }
+        else
+        {
+            _viewingProfileDescView.Text = "사용자 맞춤 설정이 적용 중입니다. 위 프로필 칩을 탭하면 비밀모드·일반 영상 설정으로 즉시 전환됩니다.";
+            _viewingProfileModelCta.Visibility = ViewStates.Gone;
+        }
     }
 
     private LinearLayout BuildStyleTab()
@@ -554,9 +670,9 @@ public sealed class SettingsActivity : Activity
         presetsCard.AddView(_presetBundlesContainer);
         tab.AddView(presetsCard);
 
-        // Tier 2: Category Filter Chips + 14-Model Catalog
+        // Tier 2: Category Filter Chips + 20-Model Catalog
         var catalogCard = AndroidUiFactory.CreateSectionCard(this);
-        catalogCard.AddView(AndroidUiFactory.CreateSectionHeader(this, "전체 모델 카탈로그 (직접 선택 · SAF 임포트)"));
+        catalogCard.AddView(AndroidUiFactory.CreateSectionHeader(this, "전체 모델 카탈로그 (20종 · 직접 선택 · SAF 임포트)"));
 
         var (filterChips, _) = AndroidUiFactory.CreateScrollableChipRow(
             this,
@@ -761,7 +877,7 @@ public sealed class SettingsActivity : Activity
 
         var titleCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
         titleCol.AddView(AndroidUiFactory.CreateTextView(this, "Galaxy Live Subtitle", 19.5f, Color.White, bold: true));
-        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "100% 온디바이스 실시간 번역 자막 · v1.4.2", 12f, AndroidUiFactory.TextSecondary));
+        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "100% 온디바이스 실시간 번역 자막 · v1.5.0", 12f, AndroidUiFactory.TextSecondary));
         contentRow.AddView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
         {
             RightMargin = AndroidUiFactory.DpToPx(this, 8)
@@ -1009,8 +1125,10 @@ public sealed class SettingsActivity : Activity
             _setLanguageHintSelection((int)runtime.LanguageHint);
             _setPresetSelection((int)runtime.Preset);
             _autoFallbackSwitch.Checked = runtime.AutoFallbackToMicrophone;
+            _micBoostSwitch.Checked = runtime.MicrophoneSpeakerBoost;
 
             SyncStyleControlValues(style);
+            SyncViewingProfileSummary(runtime, style);
 
             _soundEventSwitch.Checked = runtime.ShowSoundEventLabels;
             _profanitySwitch.Checked = runtime.MaskProfanity;
@@ -1042,6 +1160,7 @@ public sealed class SettingsActivity : Activity
             _fontSizeSeekBar.Progress = (int)Math.Round(style.FontSizeSp - OverlayStyleSettings.MinFontSizeSp);
             _alphaSeekBar.Progress = style.BackgroundAlphaPercent;
             UpdateStyleLabelsAndPreview(style);
+            SyncViewingProfileSummary(_host.RuntimePreferences, style);
         }
         finally
         {
@@ -1092,20 +1211,28 @@ public sealed class SettingsActivity : Activity
         var showSecondary = style.DisplayMode != SubtitleDisplayMode.TranslatedOnly;
         var align = style.IsRollUpMode ? (GravityFlags.Start | GravityFlags.CenterVertical) : GravityFlags.Center;
 
+        var isJapanesePreview = _host.RuntimePreferences.LanguageHint == SpokenLanguageHint.Ja;
         _previewPrimaryLine.Visibility = showPrimary ? ViewStates.Visible : ViewStates.Gone;
         _previewPrimaryLine.Gravity = align;
         _previewPrimaryLine.SetTextSize(ComplexUnitType.Sp, Math.Min(style.FontSizeSp, 24f));
         _previewPrimaryLine.SetTextColor(AndroidUiFactory.FromArgbUInt(theme.PrimaryTextArgb));
         _previewPrimaryLine.ConfigureOutline(outlinePx, outlineColor);
-        _previewPrimaryLine.Text = style.IsRollUpMode
-            ? "오늘 서울 날씨가 정말 맑고 화창해요.\n릴스 배경음악이 커도 선명하게 보여요."
-            : "오늘 서울 날씨가 정말 맑고 화창해요.";
+        _previewPrimaryLine.Text = isJapanesePreview
+            ? (style.IsRollUpMode
+                ? "오늘 밤은 바람이 시원해서 산책하기 딱 좋네.\n비밀모드 일본어 영상도 끊김 없이 번역돼요."
+                : "오늘 밤은 바람이 시원해서 산책하기 딱 좋네.")
+            : (style.IsRollUpMode
+                ? "오늘 서울 날씨가 정말 맑고 화창해요.\n릴스 배경음악이 커도 선명하게 보여요."
+                : "오늘 서울 날씨가 정말 맑고 화창해요.");
 
         _previewSecondaryLine.Visibility = showSecondary ? ViewStates.Visible : ViewStates.Gone;
         _previewSecondaryLine.Gravity = align;
         _previewSecondaryLine.SetTextSize(ComplexUnitType.Sp, Math.Min(style.PreviewFontSizeSp, 16f));
         _previewSecondaryLine.SetTextColor(AndroidUiFactory.FromArgbUInt(theme.SecondaryTextArgb));
         _previewSecondaryLine.ConfigureOutline(outlinePx * 0.85f, outlineColor);
+        _previewSecondaryLine.Text = isJapanesePreview
+            ? "今夜は風が涼しくて散歩にちょうどいいね。"
+            : "The weather in Seoul is super clear and sunny today.";
     }
 
     private void RefreshReadinessAndRuntimeViews()
@@ -1646,6 +1773,7 @@ public sealed class SettingsActivity : Activity
                 _knoxTransferStatusLabel.Text = $"일괄 임포트 완료: {importedNames.Count}개 성공";
                 RefreshStorageSummary();
                 RefreshReadinessAndRuntimeViews();
+                SyncViewingProfileSummary(_host.RuntimePreferences, _host.StyleSettings);
                 RenderPresetBundles();
                 RenderModelCards();
 
@@ -1838,6 +1966,7 @@ public sealed class SettingsActivity : Activity
                 _setLanguageHintSelection((int)updated.LanguageHint);
                 _setPresetSelection((int)updated.Preset);
                 _autoFallbackSwitch.Checked = updated.AutoFallbackToMicrophone;
+                _micBoostSwitch.Checked = updated.MicrophoneSpeakerBoost;
                 _soundEventSwitch.Checked = updated.ShowSoundEventLabels;
                 _profanitySwitch.Checked = updated.MaskProfanity;
             }
@@ -1846,6 +1975,8 @@ public sealed class SettingsActivity : Activity
                 _suppressUiEvents = false;
             }
 
+            SyncViewingProfileSummary(updated, _host.StyleSettings);
+            UpdateLiveStylePreview(_host.StyleSettings);
             RefreshReadinessAndRuntimeViews();
         });
     }
@@ -1873,6 +2004,7 @@ public sealed class SettingsActivity : Activity
             {
                 RefreshStorageSummary();
                 RefreshReadinessAndRuntimeViews();
+                SyncViewingProfileSummary(_host.RuntimePreferences, _host.StyleSettings);
                 RenderPresetBundles();
                 RenderModelCards();
             });
@@ -2017,6 +2149,7 @@ public sealed class SettingsActivity : Activity
             {
                 RefreshStorageSummary();
                 RefreshReadinessAndRuntimeViews();
+                SyncViewingProfileSummary(_host.RuntimePreferences, _host.StyleSettings);
                 RenderPresetBundles();
                 RenderModelCards();
                 Toast.MakeText(this, $"'{preset.Title}' 조합 설치 및 활성화 완료!", ToastLength.Short)?.Show();
@@ -2029,6 +2162,7 @@ public sealed class SettingsActivity : Activity
             {
                 RefreshStorageSummary();
                 RefreshReadinessAndRuntimeViews();
+                SyncViewingProfileSummary(_host.RuntimePreferences, _host.StyleSettings);
                 RenderPresetBundles();
                 RenderModelCards();
                 Toast.MakeText(this, $"추천 조합 설치 중단: {readable}", ToastLength.Long)?.Show();
@@ -2247,6 +2381,7 @@ public sealed class SettingsActivity : Activity
             {
                 RefreshStorageSummary();
                 RefreshReadinessAndRuntimeViews();
+                SyncViewingProfileSummary(_host.RuntimePreferences, _host.StyleSettings);
                 RenderPresetBundles();
                 RenderModelCards();
                 Toast.MakeText(this, successMessage, ToastLength.Short)?.Show();
@@ -2259,6 +2394,7 @@ public sealed class SettingsActivity : Activity
             {
                 RefreshStorageSummary();
                 RefreshReadinessAndRuntimeViews();
+                SyncViewingProfileSummary(_host.RuntimePreferences, _host.StyleSettings);
                 RenderPresetBundles();
                 RenderModelCards();
                 Toast.MakeText(this, $"{failurePrefix}: {readableError}", ToastLength.Long)?.Show();

@@ -71,7 +71,7 @@ public sealed class SubtitleRuntimeHost
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
-        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.4.2");
+        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.5.0");
 
         ModelManager = new ModelManagerService(
             modelsRootDirectory: ModelsRootDirectory,
@@ -166,13 +166,18 @@ public sealed class SubtitleRuntimeHost
     public event EventHandler<SubtitleRuntimePreferences>? RuntimePreferencesChanged;
     public event EventHandler<SubtitleState>? SubtitleUpdated;
 
-    public AudioCaptureChannelProducer CreateAudioCaptureProducer(int sampleRateHz = 48_000, int channels = 2)
+    public AudioCaptureChannelProducer CreateAudioCaptureProducer(
+        int sampleRateHz = 48_000,
+        int channels = 2,
+        bool enableMicrophoneAutoGain = false)
     {
         var format = new AudioCaptureFormat(
             SampleRateHz: sampleRateHz,
             Channels: channels,
             TargetSampleRateHz: 16_000);
-        return new AudioCaptureChannelProducer(format);
+        return new AudioCaptureChannelProducer(
+            format,
+            microphoneAutoGain: enableMicrophoneAutoGain ? new MicrophoneAutoGain() : null);
     }
 
     public void AttachDisplaySink(ISubtitleDisplaySink sink)

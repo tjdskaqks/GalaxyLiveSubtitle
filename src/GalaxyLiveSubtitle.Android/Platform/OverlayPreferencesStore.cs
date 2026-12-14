@@ -30,6 +30,7 @@ public sealed class OverlayPreferencesStore
     private const string KeyMaskProfanity = "runtime_mask_profanity";
     private const string KeyGlossaryText = "runtime_glossary_text";
     private const string KeyAutoFallbackToMicrophone = "runtime_auto_fallback_mic";
+    private const string KeyMicrophoneSpeakerBoost = "runtime_mic_speaker_boost";
 
     private const string KeyActiveVadModelId = "active_vad_model_id";
     private const string KeyActiveSttModelId = "active_stt_model_id";
@@ -137,6 +138,7 @@ public sealed class OverlayPreferencesStore
             var maskProfanity = _preferences.GetBoolean(KeyMaskProfanity, false);
             var glossaryText = _preferences.GetString(KeyGlossaryText, string.Empty) ?? string.Empty;
             var autoFallbackToMic = _preferences.GetBoolean(KeyAutoFallbackToMicrophone, true);
+            var micSpeakerBoost = _preferences.GetBoolean(KeyMicrophoneSpeakerBoost, true);
 
             return new SubtitleRuntimePreferences(
                 AudioSource: audioSource,
@@ -145,7 +147,8 @@ public sealed class OverlayPreferencesStore
                 ShowSoundEventLabels: showSoundEvents,
                 MaskProfanity: maskProfanity,
                 GlossaryText: glossaryText,
-                AutoFallbackToMicrophone: autoFallbackToMic);
+                AutoFallbackToMicrophone: autoFallbackToMic,
+                MicrophoneSpeakerBoost: micSpeakerBoost);
         }
     }
 
@@ -168,6 +171,7 @@ public sealed class OverlayPreferencesStore
             editor.PutBoolean(KeyMaskProfanity, preferences.MaskProfanity);
             editor.PutString(KeyGlossaryText, preferences.GlossaryText ?? string.Empty);
             editor.PutBoolean(KeyAutoFallbackToMicrophone, preferences.AutoFallbackToMicrophone);
+            editor.PutBoolean(KeyMicrophoneSpeakerBoost, preferences.MicrophoneSpeakerBoost);
             editor.Apply();
         }
     }

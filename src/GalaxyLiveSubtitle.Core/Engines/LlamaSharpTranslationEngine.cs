@@ -25,6 +25,7 @@ public sealed record LlamaTranslationOptions(
         "[|endofturn|]",
         "<｜hy_place▁holder▁no▁2｜>",
         "<｜hy_User｜>",
+        "<end_of_turn>",
         "\n\n",
         "<|endoftext|>",
         "<|end_of_text|>"
@@ -49,6 +50,7 @@ public static class LlamaPromptSplitter
     private const string ExaoneUserMarker = "[|user|]";
     private const string ExaoneEndMarker = "[|endofturn|]";
     private const string HunyuanUserMarker = "<｜hy_User｜>";
+    private const string GemmaUserMarker = "<start_of_turn>user";
     private const string ContextHeaderMarker = "Recent subtitle context:";
 
     public static (string SystemPrefix, string UserTurnPrompt) SplitSystemPrefixAndUserTurn(string fullPrompt)
@@ -74,6 +76,16 @@ public static class LlamaPromptSplitter
             if (firstNewLine > HunyuanUserMarker.Length && firstNewLine + 1 < fullPrompt.Length)
             {
                 var splitIndex = firstNewLine + 1;
+                return (fullPrompt[..splitIndex], fullPrompt[splitIndex..]);
+            }
+        }
+
+        if (fullPrompt.StartsWith(GemmaUserMarker, StringComparison.Ordinal))
+        {
+            var doubleNewLine = fullPrompt.IndexOf("\n\n", GemmaUserMarker.Length, StringComparison.Ordinal);
+            if (doubleNewLine > GemmaUserMarker.Length && doubleNewLine + 2 < fullPrompt.Length)
+            {
+                var splitIndex = doubleNewLine + 2;
                 return (fullPrompt[..splitIndex], fullPrompt[splitIndex..]);
             }
         }

@@ -15,6 +15,7 @@ public sealed class AudioCaptureChannelProducer : IDisposable
     private readonly Channel<AudioFramePacket> _channel;
     private readonly AudioResampler _resampler;
     private readonly SeekDiscontinuityDetector _seekDetector;
+    private readonly MicrophoneAutoGain? _microphoneAutoGain;
     private readonly ArrayPool<float> _arrayPool;
     private readonly Lock _syncLock = new();
 
@@ -30,7 +31,8 @@ public sealed class AudioCaptureChannelProducer : IDisposable
         SeekDetectorOptions? seekDetectorOptions = null,
         AudioResampler? resampler = null,
         SeekDiscontinuityDetector? seekDetector = null,
-        ArrayPool<float>? arrayPool = null)
+        ArrayPool<float>? arrayPool = null,
+        MicrophoneAutoGain? microphoneAutoGain = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
 
@@ -40,6 +42,7 @@ public sealed class AudioCaptureChannelProducer : IDisposable
         Capacity = capacity;
         _resampler = resampler ?? new AudioResampler(Format.TargetSampleRateHz);
         _seekDetector = seekDetector ?? new SeekDiscontinuityDetector(seekDetectorOptions);
+        _microphoneAutoGain = microphoneAutoGain;
         _arrayPool = arrayPool ?? ArrayPool<float>.Shared;
 
         var options = new BoundedChannelOptions(capacity)
@@ -150,6 +153,7 @@ public sealed class AudioCaptureChannelProducer : IDisposable
 
             _resampler.Reset();
             _seekDetector.Reset();
+            _microphoneAutoGain?.Reset();
 
             var marker = AudioFramePacket.CreateDiscontinuityMarker(timestampMs);
             if (!_channel.Writer.TryWrite(marker))
@@ -239,6 +243,11 @@ public sealed class AudioCaptureChannelProducer : IDisposable
                 return false;
             }
 
+            if (_microphoneAutoGain is not null)
+            {
+                _microphoneAutoGain.ProcessInPlace(rentedBuffer.AsSpan(0, written));
+            }
+
             var isDiscontinuity = _seekDetector.EvaluateFrame(rentedBuffer.AsSpan(0, written), timestampMs);
             if (isDiscontinuity)
             {
@@ -247,6 +256,7 @@ public sealed class AudioCaptureChannelProducer : IDisposable
                     _resampler.Reset();
                 }
 
+                _microphoneAutoGain?.Reset();
                 Interlocked.Increment(ref _discontinuityCount);
             }
 

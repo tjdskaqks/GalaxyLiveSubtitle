@@ -39,7 +39,8 @@ public sealed record SubtitleRuntimePreferences(
     bool ShowSoundEventLabels = true,
     bool MaskProfanity = false,
     string GlossaryText = "",
-    bool AutoFallbackToMicrophone = true)
+    bool AutoFallbackToMicrophone = true,
+    bool MicrophoneSpeakerBoost = true)
 {
     public static SubtitleRuntimePreferences Default { get; } = new();
 

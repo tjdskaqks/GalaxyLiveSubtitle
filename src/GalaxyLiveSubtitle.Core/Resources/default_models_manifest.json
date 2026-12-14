@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "updatedAt": "2026-12-14T13:00:00Z",
+  "updatedAt": "2026-12-14T15:00:00Z",
   "models": [
     {
       "id": "silero-vad-int8",
@@ -143,6 +143,156 @@
           "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
         }
       ]
+    },
+    {
+      "id": "haas-ja-v1.0-int8",
+      "name": "Haas-ja v1.0 (INT8 · 2026 일본어 전용 최강 · CER 4.78%)",
+      "category": "stt",
+      "engineType": "SherpaOnnx",
+      "version": "1.0.0-int8",
+      "fileName": "encoder.int8.onnx",
+      "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8/resolve/main/encoder.int8.onnx",
+      "sizeBytes": 652283116,
+      "sha256": "3c9223f05eb8fb24901709c8b56cfe56459fa01f6702c824085ca16fd979e16f",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 0,
+      "minRamMb": 1280,
+      "description": "Third Intelligence 2026 일본어 전용 Parakeet-TDT (Kimi Delta Attention · FLEURS 일본어 CER 4.78% · Apache-2.0)",
+      "supportedLanguages": ["ja"],
+      "companionFiles": [
+        {
+          "fileName": "decoder.int8.onnx",
+          "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8/resolve/main/decoder.int8.onnx",
+          "sizeBytes": 3999407,
+          "sha256": "908f927904f173b887df5c8b856a0111b813371f92971084ec8bc1eaff996dfa"
+        },
+        {
+          "fileName": "joiner.int8.onnx",
+          "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8/resolve/main/joiner.int8.onnx",
+          "sizeBytes": 3057993,
+          "sha256": "bbd7583a0cad71cc5314d2076057cf7a36de62f9298f708211d9584a6dbbf196"
+        },
+        {
+          "fileName": "tokens.txt",
+          "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8/resolve/main/tokens.txt",
+          "sizeBytes": 28704,
+          "sha256": "ec78b13c5d9f156cf0d5fdbd6b5aec5785680f319c92630c11d5d11b14b83a84"
+        }
+      ]
+    },
+    {
+      "id": "parakeet-tdt-ctc-0.6b-ja-int8",
+      "name": "NVIDIA Parakeet 0.6B JA (INT8 · 3.5만시간 일본어 · 구두점 내장)",
+      "category": "stt",
+      "engineType": "SherpaOnnx",
+      "version": "0.6b-ja-int8",
+      "fileName": "model.int8.onnx",
+      "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8/resolve/main/model.int8.onnx",
+      "sizeBytes": 655542604,
+      "sha256": "3addd00ef5bd1742078389e540b77394e4a508bdf2f4c9ad1b4a76d93e76598e",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 0,
+      "minRamMb": 1280,
+      "description": "ReazonSpeech 35,000시간 일본어 코퍼스로 학습된 NVIDIA NeMo Parakeet CTC 고속 모델 (마침표·쉼표 자동 출력)",
+      "supportedLanguages": ["ja"],
+      "companionFiles": [
+        {
+          "fileName": "tokens.txt",
+          "downloadUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8/resolve/main/tokens.txt",
+          "sizeBytes": 28557,
+          "sha256": "732f64c53909f2620c713f4106b487d92e6f54a6915b3cd3d1dbd32f9f4f392a"
+        }
+      ]
+    },
+    {
+      "id": "reazonspeech-k2-v2-ja-en-int8",
+      "name": "ReazonSpeech k2 v2 JA-EN (INT8 · 70MB 초경량 일본어·외래어)",
+      "category": "stt",
+      "engineType": "SherpaOnnx",
+      "version": "2.0-ja-en-int8",
+      "fileName": "encoder-epoch-35-avg-1.int8.onnx",
+      "downloadUrl": "https://huggingface.co/csukuangfj/reazonspeech-k2-v2-ja-en/resolve/main/encoder-epoch-35-avg-1.int8.onnx",
+      "sizeBytes": 70876409,
+      "sha256": "ead1579e118b821a767242a8eb9272634b0e63ba16f8dfc4d126732406eae268",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 0,
+      "minRamMb": 384,
+      "description": "70MB 초경량 일본어+영어 외래어 전용 Zipformer 모델 · 장시간 비밀모드 시청 시 초저발열·초저지연 (Apache-2.0)",
+      "supportedLanguages": ["ja", "en"],
+      "companionFiles": [
+        {
+          "fileName": "decoder-epoch-35-avg-1.int8.onnx",
+          "downloadUrl": "https://huggingface.co/csukuangfj/reazonspeech-k2-v2-ja-en/resolve/main/decoder-epoch-35-avg-1.int8.onnx",
+          "sizeBytes": 1308690,
+          "sha256": "d0179db78a2e65445c5c3dc41e94c62068fc539fe4e45060e32f438cca76432f"
+        },
+        {
+          "fileName": "joiner-epoch-35-avg-1.int8.onnx",
+          "downloadUrl": "https://huggingface.co/csukuangfj/reazonspeech-k2-v2-ja-en/resolve/main/joiner-epoch-35-avg-1.int8.onnx",
+          "sizeBytes": 1033417,
+          "sha256": "c7f4ba40a8ae307a6c30b5c06e2570add04466bcb45bab62699f0ec5d00ed495"
+        },
+        {
+          "fileName": "tokens.txt",
+          "downloadUrl": "https://huggingface.co/csukuangfj/reazonspeech-k2-v2-ja-en/resolve/main/tokens.txt",
+          "sizeBytes": 26631,
+          "sha256": "144f8a4f639373a1bdf7eabb2437482ef64b0cc5db24ad27cce65f293e4faa24"
+        }
+      ]
+    },
+    {
+      "id": "hy-mt3-1.8b-q8_0",
+      "name": "Tencent Hy-MT 3 1.8B (Q8_0 · 2026 최신 3세대 · 일→한 최강)",
+      "category": "mt",
+      "engineType": "LlamaCpp",
+      "version": "3.0.0-q8_0",
+      "fileName": "Hy-MT3-1.8B-Q8_0.gguf",
+      "downloadUrl": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q8_0.gguf",
+      "sizeBytes": 1908528448,
+      "sha256": "03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 32,
+      "minRamMb": 3072,
+      "description": "2026-11 공개 텐센트 3세대 102개국 번역 전용 Q8_0 (Hy-MT2 대비 오역 43%↓·누락 74%↓ · WMT26 자막 번역 모델군 · Apache-2.0)",
+      "supportedLanguages": ["ja", "en", "zh", "yue", "ko"],
+      "companionFiles": [],
+      "promptTemplate": "<｜hy_User｜>Translate the following {source_lang} text into Korean. Note that you should only output the translated result without any additional explanation:\n\n{context_block}{source_text}<｜hy_Assistant｜>"
+    },
+    {
+      "id": "hy-mt3-1.8b-q4_k_m",
+      "name": "Tencent Hy-MT 3 1.8B (Q4_K_M · 2026 최신 3세대 고속)",
+      "category": "mt",
+      "engineType": "LlamaCpp",
+      "version": "3.0.0-q4_k_m",
+      "fileName": "Hy-MT3-1.8B-Q4_K_M.gguf",
+      "downloadUrl": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf",
+      "sizeBytes": 1348432160,
+      "sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 32,
+      "minRamMb": 2048,
+      "description": "1.26 GiB 고속 Hy-MT 3 1.8B Q4_K_M · 장시간 일본어·영어 영상 시청에 최적화된 2026 최신 3세대 번역 모델 (Apache-2.0)",
+      "supportedLanguages": ["ja", "en", "zh", "yue", "ko"],
+      "companionFiles": [],
+      "promptTemplate": "<｜hy_User｜>Translate the following {source_lang} text into Korean. Note that you should only output the translated result without any additional explanation:\n\n{context_block}{source_text}<｜hy_Assistant｜>"
+    },
+    {
+      "id": "translategemma-4b-q3_k_s",
+      "name": "Google TranslateGemma 4B (Q3_K_S · 2026 구글 55개국 4B)",
+      "category": "mt",
+      "engineType": "LlamaCpp",
+      "version": "4b-it-q3_k_s",
+      "fileName": "translategemma-4b-it.Q3_K_S.gguf",
+      "downloadUrl": "https://huggingface.co/mradermacher/translategemma-4b-it-GGUF/resolve/main/translategemma-4b-it.Q3_K_S.gguf",
+      "sizeBytes": 1937379840,
+      "sha256": "432364d0fb6cc9813ee00a1a04880ea64343a88bbb6397c122dbc5b9e65647ff",
+      "isDefault": false,
+      "recommendedGpuLayerCount": 34,
+      "minRamMb": 3584,
+      "description": "구글 Gemma 3 기반 55개국 번역 전용 4B 모델 (1.80 GiB · 일본어→한국어 정교한 문맥·뉘앙스 번역 · 12GB+ RAM 권장)",
+      "supportedLanguages": ["ja", "en", "zh", "ko"],
+      "companionFiles": [],
+      "promptTemplate": "<start_of_turn>user\nYou are a professional {source_lang} to Korean translator. Your goal is to accurately convey the meaning and nuances of the original {source_lang} text while adhering to Korean grammar, vocabulary, and cultural sensitivities. Produce only the Korean translation, without any additional explanations or commentary. Please translate the following {source_lang} text into Korean:\n\n{context_block}{source_text}<end_of_turn>\n<start_of_turn>model\n"
     },
     {
       "id": "hy-mt1.5-1.8b-q6_k",

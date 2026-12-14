@@ -62,6 +62,55 @@ public sealed class NativeEngineAdaptersTests
     }
 
     [Fact]
+    public void SherpaOnnxTransducerSttEngine_BuildConfig_ConfiguresHaasNemoTransducerAndReazonZipformer()
+    {
+        var haasConfig = SherpaOnnxTransducerSttEngine.BuildConfig(
+            encoderPath: "/models/haas/encoder.int8.onnx",
+            decoderPath: "/models/haas/decoder.int8.onnx",
+            joinerPath: "/models/haas/joiner.int8.onnx",
+            tokensPath: "/models/haas/tokens.txt",
+            options: new SherpaOnnxTransducerOptions(
+                FeatureDim: 128,
+                ModelType: "nemo_transducer",
+                DefaultLanguageTag: "ja"));
+
+        Assert.Equal(16_000, haasConfig.FeatConfig.SampleRate);
+        Assert.Equal(128, haasConfig.FeatConfig.FeatureDim);
+        Assert.Equal("/models/haas/encoder.int8.onnx", haasConfig.ModelConfig.Transducer.Encoder);
+        Assert.Equal("/models/haas/decoder.int8.onnx", haasConfig.ModelConfig.Transducer.Decoder);
+        Assert.Equal("/models/haas/joiner.int8.onnx", haasConfig.ModelConfig.Transducer.Joiner);
+        Assert.Equal("/models/haas/tokens.txt", haasConfig.ModelConfig.Tokens);
+        Assert.Equal("nemo_transducer", haasConfig.ModelConfig.ModelType);
+        Assert.Equal("greedy_search", haasConfig.DecodingMethod);
+
+        var reazonConfig = SherpaOnnxTransducerSttEngine.BuildConfig(
+            encoderPath: "/models/reazon/encoder-epoch-35-avg-1.int8.onnx",
+            decoderPath: "/models/reazon/decoder-epoch-35-avg-1.int8.onnx",
+            joinerPath: "/models/reazon/joiner-epoch-35-avg-1.int8.onnx",
+            tokensPath: "/models/reazon/tokens.txt");
+
+        Assert.Equal(80, reazonConfig.FeatConfig.FeatureDim);
+        Assert.Equal(string.Empty, reazonConfig.ModelConfig.ModelType);
+        Assert.Equal("/models/reazon/joiner-epoch-35-avg-1.int8.onnx", reazonConfig.ModelConfig.Transducer.Joiner);
+    }
+
+    [Fact]
+    public void SherpaOnnxNeMoCtcSttEngine_BuildConfig_ConfiguresParakeetJapaneseCtcDefaults()
+    {
+        var config = SherpaOnnxNeMoCtcSttEngine.BuildConfig(
+            modelPath: "/models/parakeet-ja/model.int8.onnx",
+            tokensPath: "/models/parakeet-ja/tokens.txt",
+            options: new SherpaOnnxNeMoCtcOptions(DefaultLanguageTag: "ja"));
+
+        Assert.Equal(16_000, config.FeatConfig.SampleRate);
+        Assert.Equal(80, config.FeatConfig.FeatureDim);
+        Assert.Equal("/models/parakeet-ja/model.int8.onnx", config.ModelConfig.NeMoCtc.Model);
+        Assert.Equal("/models/parakeet-ja/tokens.txt", config.ModelConfig.Tokens);
+        Assert.Equal(4, config.ModelConfig.NumThreads);
+        Assert.Equal("cpu", config.ModelConfig.Provider);
+    }
+
+    [Fact]
     public void LlamaSharpTranslationEngine_BuildModelLoadSpecAndInferenceParams_ConfiguresLowLatencyKvPrefixDefaults()
     {
         var loadSpec = LlamaSharpTranslationEngine.BuildModelLoadSpec(
@@ -189,6 +238,40 @@ public sealed class NativeEngineAdaptersTests
         Assert.Contains("<|im_start|>system", kanP1);
         Assert.Contains("<think>\n\n</think>\n\n", kanU1);
         Assert.Contains("Let's go.", kanU2);
+
+        // 3. Google TranslateGemma 4B official Gemma 3 template
+        context.Clear();
+        const string translateGemmaTemplate =
+            "<start_of_turn>user\nYou are a professional {source_lang} to Korean translator. Produce only the Korean translation. Please translate the following {source_lang} text into Korean:\n\n{context_block}{source_text}<end_of_turn>\n<start_of_turn>model\n";
+        var tg1 = context.BuildPrompt(translateGemmaTemplate, DetectedLanguage.Ja, "おはようございます。");
+        context.Add("おはようございます。", "좋은 아침이에요.");
+        var tg2 = context.BuildPrompt(translateGemmaTemplate, DetectedLanguage.Ja, "行きましょう。");
+
+        var (tgP1, tgU1) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(tg1);
+        var (tgP2, tgU2) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(tg2);
+        Assert.Equal(tg1, tgP1 + tgU1);
+        Assert.Equal(tg2, tgP2 + tgU2);
+        Assert.NotEmpty(tgP1);
+        Assert.Equal(tgP1, tgP2);
+        Assert.Contains("<start_of_turn>user", tgP1);
+        Assert.DoesNotContain("おはようございます。", tgP1);
+        Assert.Contains("行きましょう。", tgU2);
+    }
+
+    [Fact]
+    public void StreamingAntiPromptFilter_BlocksGemmaEndOfTurnToken()
+    {
+        Assert.Contains("<end_of_turn>", LlamaTranslationOptions.DefaultAntiPrompts);
+
+        var filter = new StreamingAntiPromptFilter(LlamaTranslationOptions.DefaultAntiPrompts);
+        var emitted1 = filter.Append("좋은 아침이에요<end_of", out var stopped1);
+        Assert.False(stopped1);
+        Assert.Equal("좋은 아침이에요", emitted1);
+
+        var emitted2 = filter.Append("_turn>\n", out var stopped2);
+        Assert.True(stopped2);
+        Assert.Equal(string.Empty, emitted2);
+        Assert.Equal(string.Empty, filter.FlushRemaining());
     }
 
     [Fact]
@@ -351,6 +434,51 @@ public sealed class NativeEngineAdaptersTests
         Assert.Equal(decoderFile, DefaultEngineFactory.TryResolveWhisperDecoderPath(whisperRecord));
         Assert.Null(DefaultEngineFactory.TryResolveWhisperDecoderPath(recordWithCompanion));
         Assert.Equal(whisperTokens, DefaultEngineFactory.ResolveTokensPath(whisperRecord, descriptor));
+
+        // Transducer (Haas-ja / ReazonSpeech) companion detection and NeMo CTC detection
+        var haasEncoder = tempDir.Combine("encoder.int8.onnx");
+        var haasDecoder = tempDir.Combine("decoder.int8.onnx");
+        var haasJoiner = tempDir.Combine("joiner.int8.onnx");
+        var haasTokens = tempDir.Combine("haas-tokens.txt");
+        await File.WriteAllTextAsync(haasEncoder, "enc");
+        await File.WriteAllTextAsync(haasDecoder, "dec");
+        await File.WriteAllTextAsync(haasJoiner, "joi");
+        await File.WriteAllTextAsync(haasTokens, "a 0\n");
+
+        var haasRecord = new InstalledModelRecord(
+            ModelId: "haas-ja-v1.0-int8",
+            Category: ModelCategory.Stt,
+            EngineType: ModelEngineType.SherpaOnnx,
+            Version: "1.0.0-int8",
+            PrimaryFilePath: haasEncoder,
+            CompanionFilePaths: new Dictionary<string, string>
+            {
+                ["decoder.int8.onnx"] = haasDecoder,
+                ["joiner.int8.onnx"] = haasJoiner,
+                ["tokens.txt"] = haasTokens
+            },
+            InstalledAtUtc: DateTimeOffset.UtcNow,
+            TotalSizeBytes: 12,
+            ImportedViaSaf: false);
+
+        var transducerPaths = DefaultEngineFactory.TryResolveTransducerPaths(haasRecord);
+        Assert.NotNull(transducerPaths);
+        Assert.Equal(haasDecoder, transducerPaths.Value.DecoderPath);
+        Assert.Equal(haasJoiner, transducerPaths.Value.JoinerPath);
+        Assert.Null(DefaultEngineFactory.TryResolveTransducerPaths(whisperRecord));
+
+        Assert.True(DefaultEngineFactory.IsNeMoCtcModel("parakeet-tdt-ctc-0.6b-ja-int8"));
+        Assert.False(DefaultEngineFactory.IsNeMoCtcModel("sense-voice-small-int8-20240717"));
+
+        var jaOnlyDescriptor = descriptor with { Id = "haas-ja-v1.0-int8", SupportedLanguages = ["ja"] };
+        var multiDescriptor = descriptor with { Id = "whisper-large-v3-turbo-int8", SupportedLanguages = ["ko", "en", "ja"] };
+        Assert.Equal("ja", DefaultEngineFactory.ResolveDefaultLanguageTag(jaOnlyDescriptor));
+        Assert.Null(DefaultEngineFactory.ResolveDefaultLanguageTag(multiDescriptor));
+
+        var haasOpts = DefaultEngineFactory.ResolveTransducerOptions(haasRecord, jaOnlyDescriptor, null);
+        Assert.Equal("nemo_transducer", haasOpts.ModelType);
+        Assert.Equal(128, haasOpts.FeatureDim);
+        Assert.Equal("ja", haasOpts.DefaultLanguageTag);
 
         // Wrong engine type for MT throws NotSupportedException
         var factory = new DefaultEngineFactory();

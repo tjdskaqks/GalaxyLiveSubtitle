@@ -17,7 +17,7 @@ public sealed class ManifestResourceSmokeTests
         var manifest = ModelManifestParser.Parse(json);
 
         Assert.Equal("1.0", manifest.SchemaVersion);
-        Assert.Equal(14, manifest.Models.Count);
+        Assert.Equal(20, manifest.Models.Count);
 
         var categories = manifest.Models.Select(static m => m.Category).ToHashSet();
         Assert.Contains(ModelCategory.Vad, categories);
@@ -40,9 +40,15 @@ public sealed class ManifestResourceSmokeTests
             "sense-voice-small-fp32-20240717",
             "whisper-small-int8",
             "sense-voice-small-int8-20240717",
+            "haas-ja-v1.0-int8",
+            "parakeet-tdt-ctc-0.6b-ja-int8",
+            "reazonspeech-k2-v2-ja-en-int8",
             "hy-mt1.5-1.8b-q6_k",
             "hy-mt1.5-1.8b-q8_0",
             "hy-mt1.5-1.8b-q4_k_m",
+            "hy-mt3-1.8b-q8_0",
+            "hy-mt3-1.8b-q4_k_m",
+            "translategemma-4b-q3_k_s",
             "qwen3.5-2b-q6_k",
             "qwen3.5-0.8b-q4_0",
             "exaone-4.0-1.2b-q8_0",
@@ -62,9 +68,28 @@ public sealed class ManifestResourceSmokeTests
         var senseVoice = byId["sense-voice-small-int8-20240717"];
         Assert.Contains(senseVoice.CompanionFiles, static f => f.FileName == "tokens.txt");
 
+        // Japanese-dedicated STT companion topologies
+        var haasJa = byId["haas-ja-v1.0-int8"];
+        Assert.Contains(haasJa.CompanionFiles, static f => f.FileName == "decoder.int8.onnx");
+        Assert.Contains(haasJa.CompanionFiles, static f => f.FileName == "joiner.int8.onnx");
+        Assert.Contains(haasJa.CompanionFiles, static f => f.FileName == "tokens.txt");
+
+        var parakeetJa = byId["parakeet-tdt-ctc-0.6b-ja-int8"];
+        Assert.Contains(parakeetJa.CompanionFiles, static f => f.FileName == "tokens.txt");
+
+        var reazonJaEn = byId["reazonspeech-k2-v2-ja-en-int8"];
+        Assert.Contains(reazonJaEn.CompanionFiles, static f => f.FileName == "decoder-epoch-35-avg-1.int8.onnx");
+        Assert.Contains(reazonJaEn.CompanionFiles, static f => f.FileName == "joiner-epoch-35-avg-1.int8.onnx");
+        Assert.Contains(reazonJaEn.CompanionFiles, static f => f.FileName == "tokens.txt");
+
         // Official model-specific prompt templates
         Assert.Contains("<｜hy_User｜>", byId["hy-mt1.5-1.8b-q6_k"].PromptTemplate);
         Assert.Contains("<｜hy_Assistant｜>", byId["hy-mt1.5-1.8b-q6_k"].PromptTemplate);
+        Assert.Contains("<｜hy_User｜>", byId["hy-mt3-1.8b-q8_0"].PromptTemplate);
+        Assert.Contains("<｜hy_Assistant｜>", byId["hy-mt3-1.8b-q8_0"].PromptTemplate);
+        Assert.Contains("<｜hy_User｜>", byId["hy-mt3-1.8b-q4_k_m"].PromptTemplate);
+        Assert.Contains("<start_of_turn>user", byId["translategemma-4b-q3_k_s"].PromptTemplate);
+        Assert.Contains("<end_of_turn>\n<start_of_turn>model\n", byId["translategemma-4b-q3_k_s"].PromptTemplate);
         Assert.Contains("<think>\n\n</think>", byId["qwen3.5-2b-q6_k"].PromptTemplate);
         Assert.Contains("[|system|]", byId["exaone-4.0-1.2b-q8_0"].PromptTemplate);
         Assert.Contains("[|endofturn|]", byId["exaone-4.0-1.2b-q8_0"].PromptTemplate);

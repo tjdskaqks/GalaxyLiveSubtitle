@@ -14,6 +14,7 @@ using GalaxyLiveSubtitle.Android.Activities;
 using GalaxyLiveSubtitle.Android.Overlay;
 using GalaxyLiveSubtitle.Android.Runtime;
 using GalaxyLiveSubtitle.Core.Audio;
+using GalaxyLiveSubtitle.Core.Inference;
 using GalaxyLiveSubtitle.Core.Ui;
 
 namespace GalaxyLiveSubtitle.Android.Services;
@@ -292,6 +293,10 @@ public sealed class AudioCaptureForegroundService : Service
             {
                 _overlayManager?.ShowTransientStatusBanner("🔒 비밀모드·보호 오디오 감지 → 스피커 마이크 자동 전환", 3800);
             }
+            else if (host.RuntimePreferences.LanguageHint == SpokenLanguageHint.Ja)
+            {
+                _overlayManager?.ShowTransientStatusBanner("🔒 비밀모드·일본어 스피커 수음 시작 (팝업 없음)", 2600);
+            }
         }
         catch (Exception ex)
         {
@@ -380,7 +385,9 @@ public sealed class AudioCaptureForegroundService : Service
         host.StyleSettingsChanged += OnStyleSettingsChanged;
         host.DrmSilenceMonitor.DrmSuspectedChanged += OnDrmSilenceChanged;
 
-        _audioProducer = host.CreateAudioCaptureProducer(captureSampleRateHz, captureChannels);
+        var enableMicAutoGain = _activeAudioSource == AudioSourceMode.Microphone
+                                && host.RuntimePreferences.MicrophoneSpeakerBoost;
+        _audioProducer = host.CreateAudioCaptureProducer(captureSampleRateHz, captureChannels, enableMicAutoGain);
         _sessionCts = new CancellationTokenSource();
         var ct = _sessionCts.Token;
 

@@ -14,22 +14,22 @@
 ![.NET 11 / C# 14](https://img.shields.io/badge/.NET_11_%2F_C%23_14-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 ![Android ARM64](https://img.shields.io/badge/Android_ARM64-Galaxy_Flagship-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![100% On-Device](https://img.shields.io/badge/Inference-100%25_On--Device-0A7E8C?style=flat-square)
-![265 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-265%2F265_Passing-2EA043?style=flat-square)
-![GitHub Release v1.4.2](https://img.shields.io/badge/Release-v1.4.2-1F6FEB?style=flat-square&logo=github)
+![276 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-276%2F276_Passing-2EA043?style=flat-square)
+![GitHub Release v1.5.0](https://img.shields.io/badge/Release-v1.5.0-1F6FEB?style=flat-square&logo=github)
 
 ---
 
 ## 핵심 특징 & 경쟁 앱 대비 강점
 
-| 영역 | GalaxyLiveSubtitle v1.4.2 | 일반 클라우드/번역 자막 앱 |
+| 영역 | GalaxyLiveSubtitle v1.5.0 | 일반 클라우드/번역 자막 앱 |
 | --- | --- | --- |
-| **학술 논문·One UI 기반 모바일 UX** | **CHI '14·Hoober 엄지 도달 존** 기반 **Samsung One UI 4탭 + 하단 고정 동적 CTA 도크**, OLED True Black(`#000000`) Focus Block 카드, **WYSIWYG 라이브 자막 프리뷰**, **시나리오별 추천 3종 원터치 설치**, `≥48dp` 터치 타깃 & 시맨틱 햅틱 | 끝없는 단일 설정 스크롤, 원시 ML 용어 나열, 회색 비활성 버튼 벽 |
+| **학술 논문·One UI 기반 모바일 UX** | **CHI '14·Hoober 엄지 도달 존** 기반 **Samsung One UI 4탭 + 하단 고정 동적 CTA 도크**, OLED True Black(`#000000`) Focus Block 카드, **원탭 시청 프로필(비밀모드·일본어/일반/릴스/현장 통역)**, **WYSIWYG 라이브 자막 프리뷰**, **시나리오별 추천 5종 원터치 설치**, `≥48dp` 터치 타깃 & 시맨틱 햅틱 | 끝없는 단일 설정 스크롤, 원시 ML 용어 나열, 회색 비활성 버튼 벽 |
 | **자막 HCI & 숏폼 Safe-Zone 오버레이** | **Romero-Ortells (2026) 번역 한국어 상단 계층**, **WCAG 2.2 AAA 스크림/진짜 외곽선 4종 테마**, **9:16 릴스·쇼츠 Safe-Zone(하단 24% · 우측 레일 회피)**, **BBC §21.5 스트리밍 좌측 정렬 안티지터** & **CHI '23 140ms 페이드 스무딩** | 릴스 좋아요/댓글 버튼과 자막 겹침, 토큰 추가마다 좌우 흔들림, 가독성 저하 |
 | **프라이버시 & 오프라인 추론** | **100% 온디바이스 제로 클라우드 추론** — 오디오·자막 파이프라인에 네트워크(`HttpClient`) 의존성 0개, 비행기 모드에서도 완전 동작 | 오디오·텍스트 외부 서버 전송 필수, 오프라인 동작 불가 또는 과금 제한 |
 | **한국어 릴스/BGM 특화 STT·VAD** | **Whisper Large-v3 Turbo INT8** 기본 탑재 + **320ms Pre-Roll 링버퍼**·**250ms 분할 오버랩**·이중 무음 지연 제거로 빠른 구어체·강한 배경음악에서도 앞음절 잘림 없는 자막 인식 | 일반 VAD 절단으로 첫 음절 누락, BGM 환경에서 한국어 인식률 급락 |
-| **플러그인 모델 매니저 & Hot-Swap** | 앱 재배포 없이 ≤2GB 최신 모델 14종(`Kanana-2-o-1.3b` 포함) 다운로드, **Samsung Knox 보안 폴더 SAF 로컬 임포트**, **중지 시 활성 모델 즉시 언로드·삭제**, 메모리 안전 **무중단 Hot-Swap**(`Pause → Dispose → Load → Resume`) | 단일 고정 모델 또는 앱 재설치·재시작 필요 |
+| **플러그인 모델 매니저 & Hot-Swap** | 앱 재배포 없이 ≤2GB 최신 모델 **20종**(2026 일본어 전용 `Haas-ja v1.0`·`Parakeet 0.6B JA`·`ReazonSpeech JA-EN`, `Hy-MT 3 1.8B`, `TranslateGemma 4B`, `Kanana-2-o-1.3b` 포함) 다운로드, **Samsung Knox 보안 폴더 SAF 내보내기/일괄 임포트**, **중지 시 활성 모델 즉시 언로드·삭제**, 메모리 안전 **무중단 Hot-Swap**(`Pause → Dispose → Load → Resume`) | 단일 고정 모델 또는 앱 재설치·재시작 필요 |
 | **실시간 대본 히스토리 & 내보내기** | 세션 발화 타임라인 자동 누적(`SubtitleHistoryStore`) 및 원터치 **`.srt` / `.txt` 내보내기**(`SubtitleTranscriptExporter`) | 휘발성 자막만 표시, 자막 파일 추출 미지원 |
-| **듀얼 오디오 소스 & 비밀모드·DRM 자동 폴백** | Android 14+ 전체화면 `MediaProjectionConfig`로 브라우저→삼성 동영상 앱 전환 유지 + `AudioManager.IsMusicActive` 2.8초 보호 오디오 감지 시 **스피커 마이크(`AudioSource.Mic`) 무중단 자동 전환** | 단일 앱 잠금으로 플레이어 전환 시 끊김, 비밀모드·DRM 무음 시 원인 파악 불가 |
+| **듀얼 오디오 소스 & 비밀모드 상시 최적화** | **원탭 `🔒 비밀모드·일본어` 프로필**(팝업 0회 · 퀵 타일 즉시 시작 · **적응형 스피커 수음 자동 증폭 `MicrophoneAutoGain`**) + Android 14+ 전체화면 `MediaProjectionConfig` + `AudioManager.IsMusicActive` 2.8초 보호 오디오 자동 마이크 폴백 | 단일 앱 잠금으로 플레이어 전환 시 끊김, 비밀모드·DRM 무음 시 원인 파악 불가 |
 | **언어 제어 & 다중 표시 모드** | 원본 언어 고정(`Auto`/`En`/`Ja`/`Zh`/`Ko`), 한국어 감지 시 MT 자동 우회(Bypass), **이중(원문+번역) / 번역만 / 원문만** 3모드 | 단순 번역 텍스트 고정 출력, 불필요한 재번역 발생 |
 | **후처리 필터 & 커스텀 용어집** | 사용자 **커스텀 용어집**(`SubtitleGlossary`) 치환 + STT 환각 억제·사운드 이벤트 라벨(`[웃음]` 등)·비속어 마스킹(`SubtitleTextFilter`) | 고유명사 오역·무음 환각 텍스트 그대로 노출 |
 | **성능 프리셋 & 배터리 보호** | **3단 성능 프리셋**(`UltraFast` / `Balanced` / `HighQuality`) 실시간 전환 + **화면 꺼짐 자동 일시정지** | 단일 추론 파라미터, 백그라운드 발열·배터리 소모 |
@@ -89,9 +89,21 @@ flowchart LR
 
 ---
 
-## 내장 모델 카탈로그 (2026 최신 ≤2GB 14종)
+## 시나리오별 추천 조합 (원터치 설치 5종)
 
-`src/GalaxyLiveSubtitle.Core/Resources/default_models_manifest.json`에 선언된 모든 모델은 주 파일 및 동반 파일(`decoder`, `tokens.txt`)의 **SHA-256 해시 검증** 후 원자적으로 설치됩니다.  
+| 시나리오 | 추천 모델 조합 (VAD + STT + 번역) | 총 용량 | 추천 홈 프로필 / 활용 포인트 |
+| --- | --- | ---: | --- |
+| **🇯🇵 일본어 영상·애니·비밀모드 최상위** | `silero-vad-int8` + **`haas-ja-v1.0-int8`** (CER 4.78%) + **`hy-mt3-1.8b-q8_0`** | `~2.42 GB` | **`🔒 비밀모드·일본어`** — 삼성 브라우저 비밀모드·동영상앱에서 팝업 없이 퀵 타일 원탭 실행 + 스피커 자동 증폭 |
+| **🇯🇵 일본어 초경량·장시간 저발열** | `silero-vad-int8` + **`reazonspeech-k2-v2-ja-en-int8`** (70 MB) + **`hy-mt3-1.8b-q4_k_m`** | `~1.33 GB` | **`🔒 비밀모드·일본어`** — 발열·배터리 부담 최소화, 장시간 일본어 브이로그·웹영상 시청 |
+| **🇰🇷 한국어 릴스·쇼츠·다국어 범용** | `silero-vad-int8` + **`whisper-large-v3-turbo-int8`** + `hy-mt1.5-1.8b-q6_k` | `~2.34 GB` | **`🇰🇷 한국어 릴스`** 또는 **`🌐 일반 영상`** — 강한 BGM·빠른 구어체·한/영/일/중 균형 |
+| **⚡ 초고속·초경량 (전 언어 저지연)** | `silero-vad-int8` + `sense-voice-small-int8` + `qwen3.5-0.8b-q4_0` | `~712 MB` | **`🎙️ 현장 통역`** — 최소 용량·최단 지연, 강의·현장 통역·보급형 기기 |
+| **🇰🇷 카카오 최신 한·영 구어체 특화** | `silero-vad-int8` + `whisper-large-v3-turbo-int8` + **`kanana-2-o-1.3b-q8_0`** | `~2.41 GB` | **`🌐 일반 영상`** — 영어 유튜브·인터뷰 → 가장 자연스러운 한국어 말투 |
+
+---
+
+## 내장 모델 카탈로그 (2026 최신 ≤2GB 20종)
+
+`src/GalaxyLiveSubtitle.Core/Resources/default_models_manifest.json`에 선언된 모든 모델은 주 파일 및 동반 파일(`decoder`, `joiner`, `tokens.txt`)의 **SHA-256 해시 검증** 후 원자적으로 설치됩니다.  
 실시간 자막이 **중지**된 상태에서는 현재 활성(Active) 모델도 설정 화면에서 `[삭제]` 버튼으로 안전하게 언로드 후 즉시 삭제할 수 있습니다.
 
 | 모델 ID | 카테고리 | 용량 | 추천 용도 / 요구 사양 | SHA-256 (앞 16자리) | 출처 |
@@ -99,10 +111,16 @@ flowchart LR
 | **`silero-vad-int8`** *(기본)* | VAD | `207.9 KB` | 초경량 INT8 양자화 16kHz 실시간 음성 활동 감지 (RAM 32 MB) | `c36d490aff5ab924...` | [GitHub `k2-fsa/sherpa-onnx`](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.int8.onnx) |
 | `silero-vad-v5` | VAD | `2.21 MB` | 표준 정밀도 16kHz 실시간 음성 활동 감지 (RAM 64 MB) | `6b99cbfd39246b67...` | [GitHub `k2-fsa/sherpa-onnx`](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad_v5.onnx) |
 | **`whisper-large-v3-turbo-int8`** *(기본)* | STT | `988.6 MB`<br/>(Encoder+Decoder+Tokens) | **한국어 릴스·BGM 최강 추천** — 빠른 구어체·강한 배경음악 환경 최고 정확도 (RAM 1.5 GB) | `b02dcdf54f348741...` | [HF `csukuangfj/sherpa-onnx-whisper-turbo`](https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo) |
+| **`haas-ja-v1.0-int8`** | STT | `628.8 MB`<br/>(Encoder+Decoder+Joiner+Tokens) | **2026 일본어 전용 최강** — Third Intelligence Parakeet-TDT + Kimi Delta Attention (FLEURS 일본어 CER **4.78%**, Apache-2.0) | `3c9223f05eb8fb24...` | [HF `csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8`](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8) |
+| `parakeet-tdt-ctc-0.6b-ja-int8` | STT | `625.2 MB`<br/>(+ `tokens.txt`) | **NVIDIA Parakeet 0.6B JA** — ReazonSpeech 3.5만시간 학습 NeMo CTC (마침표·쉼표 `。`/`、` 내장) | `3addd00ef5bd1742...` | [HF `csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8`](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8) |
+| `reazonspeech-k2-v2-ja-en-int8` | STT | `69.9 MB`<br/>(Encoder+Decoder+Joiner+Tokens) | **70MB 초경량 일본어+외래어 전용** Zipformer — 장시간 비밀모드 시청 시 초저발열·초저지연 (Apache-2.0) | `ead1579e118b821a...` | [HF `csukuangfj/reazonspeech-k2-v2-ja-en`](https://huggingface.co/csukuangfj/reazonspeech-k2-v2-ja-en) |
 | `sense-voice-small-fp32-20240717` | STT | `894.5 MB`<br/>(+ `tokens.txt`) | INT8 양자화 손실을 제거한 FP32 무손실 초고속 다국어(한/영/일/중) STT (RAM 1.5 GB) | `977016bd9c79f9eb...` | [HF `csukuangfj/sherpa-onnx-sense-voice`](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) |
 | `whisper-small-int8` | STT | `358.1 MB`<br/>(Encoder+Decoder+Tokens) | 경량 용량으로 BGM 저항성과 한국어 정확도 균형을 맞춘 Whisper Small INT8 (RAM 768 MB) | `4cbe7b22fa9026b8...` | [HF `csukuangfj/sherpa-onnx-whisper-small`](https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small) |
 | `sense-voice-small-int8-20240717` | STT | `228.5 MB`<br/>(+ `tokens.txt`) | 초경량·초저지연 다국어 + 사운드 이벤트 태그(`[웃음]` 등) 인식 (RAM 512 MB) | `c71f0ce00bec95b0...` | [HF `csukuangfj/sherpa-onnx-sense-voice`](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) |
-| **`hy-mt1.5-1.8b-q6_k`** *(기본)* | MT | `1.37 GiB` | WMT24++/Flores-200 최상위 번역 전용 1.8B Q6_K + **공식 Hunyuan 번역 프롬프트** (RAM 2.5 GB) | `c3819200ab9a79cb...` | [HF `tencent/HY-MT1.5-1.8B-GGUF`](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF) |
+| **`hy-mt3-1.8b-q8_0`** | MT | `1.78 GiB` | **2026-11 최신 3세대 텐센트 102개국 번역 최강** — Hy-MT2 대비 오역 43%↓·누락 74%↓, 일→한 자막 최상위 (Apache-2.0) | `03e246991a57d31f...` | [HF `tencent/Hy-MT3-1.8B-GGUF`](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) |
+| `hy-mt3-1.8b-q4_k_m` | MT | `1.26 GiB` | **2026-11 최신 3세대 Hy-MT 3 1.8B** 고속 경량 Q4_K_M — 장시간 일본어·영어 시청 추천 (Apache-2.0) | `bae6e591103654ff...` | [HF `tencent/Hy-MT3-1.8B-GGUF`](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) |
+| `translategemma-4b-q3_k_s` | MT | `1.80 GiB` | **Google TranslateGemma 4B** (Gemma 3 기반 55개국 번역 전용 4B · 정교한 일→한 문맥·뉘앙스, 12GB+ RAM 권장) | `432364d0fb6cc981...` | [HF `mradermacher/translategemma-4b-it-GGUF`](https://huggingface.co/mradermacher/translategemma-4b-it-GGUF) |
+| **`hy-mt1.5-1.8b-q6_k`** *(기본)* | MT | `1.37 GiB` | WMT24++/Flores-200 검증 번역 전용 1.8B Q6_K + 공식 Hunyuan 번역 프롬프트 (RAM 2.5 GB) | `c3819200ab9a79cb...` | [HF `tencent/HY-MT1.5-1.8B-GGUF`](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF) |
 | `hy-mt1.5-1.8b-q8_0` | MT | `1.78 GiB` | ≤2GB 예산 내 무손실급 정밀도 최상위 번역 전용 모델 (갤럭시 플래그십 12GB+ RAM 추천) | `6789b06d0902f2f5...` | [HF `tencent/HY-MT1.5-1.8B-GGUF`](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF) |
 | `hy-mt1.5-1.8b-q4_k_m` | MT | `1.06 GiB` | 경량 고속 번역 전용 모델 (공식 Hunyuan 번역 프롬프트, RAM 2 GB) | `4383ac0c3c8e476d...` | [HF `tencent/HY-MT1.5-1.8B-GGUF`](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF) |
 | `qwen3.5-2b-q6_k` | MT | `1.47 GiB` | 2026 최신 **Qwen 3.5 2B** (Q6_K, `<think>\n\n</think>` 즉답 모드) 범용 다국어 번역 (RAM 2.5 GB) | `fc90339420b42988...` | [HF `unsloth/Qwen3.5-2B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF) |
@@ -120,7 +138,7 @@ flowchart LR
 ## 설치 및 사용 가이드 (Samsung Galaxy)
 
 ### 1. APK 설치
-1. [GitHub Releases (`v1.4.2`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.4.2)에서 `GalaxyLiveSubtitle-v1.4.2-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
+1. [GitHub Releases (`v1.5.0`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.5.0)에서 `GalaxyLiveSubtitle-v1.5.0-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
 2. 필요 시 `SHA256SUMS.txt`로 APK 무결성을 확인합니다.
 
 ### 2. 필수 권한 허용
@@ -128,8 +146,12 @@ flowchart LR
 - **화면/내부 오디오 캡처 (`MediaProjection`)** 또는 **마이크 (`RECORD_AUDIO`)**: 내부 미디어 재생음 또는 현장 음성(통역/강의) 캡처
 - **알림 (`POST_NOTIFICATIONS`)**: 백그라운드 포그라운드 서비스 제어 및 상태 표시
 
-### 3. 모델 준비 (직접 다운로드 또는 Samsung Knox 보안 폴더 SAF 임포트)
-- **온라인 다운로드**: 앱 내 `모델 매니저`에서 기본 3종(`silero-vad-int8`, `whisper-large-v3-turbo-int8`, `hy-mt1.5-1.8b-q6_k`)을 원터치로 다운로드하면 SHA-256 검증 후 자동 활성화됩니다. (초저지연 우선 시 `sense-voice-small-int8` + `qwen3.5-0.8b-q4_0` 조합 권장)
+### 3. 모델 준비 & 삼성 브라우저 비밀모드 상시 사용 가이드
+- **삼성 브라우저 비밀모드(시크릿모드) 상시 사용자 원탭 세팅**:
+  1. 앱 **`모델` 탭**에서 **`🇯🇵 일본어 영상·애니·비밀모드 최상위`** (또는 장시간 저발열 **`🇯🇵 일본어 초경량`**) 조합을 원터치 설치합니다.
+  2. **`홈` 탭** 상단 시청 프로필에서 **`🔒 비밀모드·일본어`** 칩을 한 번만 선택합니다 (`마이크 수음 + 스피커 자동 증폭 + 일본어 고정 + 한국어 상단 자막` 자동 저장).
+  3. 이후 삼성 브라우저 비밀모드(웹플레이어 또는 삼성 동영상 앱 전체화면 전환 포함)에서 일본 영상을 볼 때 **상단 퀵 타일만 탭하면 화면 녹화 팝업 없이 0초 지연으로 즉시 자막이 시작**됩니다.
+- **온라인 다운로드**: 일반 다국어/릴스 용도는 `모델` 탭에서 **`한국어 릴스·쇼츠·다국어 범용 최적`**(`silero-vad-int8`, `whisper-large-v3-turbo-int8`, `hy-mt1.5-1.8b-q6_k`)을 원터치로 다운로드하면 SHA-256 검증 후 자동 활성화됩니다.
 - **한국어 릴스/쇼츠 권장 설정**: 언어 힌트를 `한국어(ko)`로 고정하고 STT 모델을 `Whisper Large-v3 Turbo (INT8)`로 활성화하면 번역 단계를 생략하고 강한 BGM 환경에서도 높은 한국어 자막 정확도를 얻을 수 있습니다.
 - **Samsung Knox 보안 폴더 / 오프라인 SAF 내보내기 & 일괄 임포트**:
   - 일반 프로필 앱의 **`모델` 탭 → `Knox 보안 폴더 · 로컬 모델 이동` 카드**에서 **`[보안 폴더용 내보내기]`**로 이미 받은 모델을 공유 폴더(예: `Download`)에 복사 → 삼성 `내 파일` 앱에서 해당 폴더를 보안 폴더로 이동 → 보안 폴더 앱에서 **`[폴더 일괄 임포트]`**로 폴더를 선택하면 SHA-256 검증 후 모든 모델을 중복 다운로드 없이 한 번에 가져오고 자동 활성화합니다 (`MANAGE_EXTERNAL_STORAGE` 권한 불필요).
@@ -153,7 +175,7 @@ cd GalaxyLiveSubtitle
 # 2. .NET 11 / JDK 21 / Android SDK 환경 변수 주입 (PowerShell 5.1+)
 . .\scripts\use-env.ps1
 
-# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (265개 테스트)
+# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (276개 테스트)
 dotnet test tests/GalaxyLiveSubtitle.Tests/GalaxyLiveSubtitle.Tests.csproj --nologo
 
 # 4. Release 솔루션 빌드 + 서명된 Android ARM64 APK / AAB 패키징
@@ -180,14 +202,14 @@ GalaxyLiveSubtitle/
 ├── src/
 │   ├── GalaxyLiveSubtitle.Core/                 # net11.0 순수 핵심 라이브러리 (UI/Android 비의존)
 │   │   ├── Abstractions/                        # VAD / STT / MT / Time / UI Sink 인터페이스
-│   │   ├── Audio/                               # SIMD AudioResampler, Seek, DrmSilenceMonitor, Bounded Channel
-│   │   ├── Engines/                             # Sherpa-ONNX VAD/Whisper/SenseVoice, LLamaSharp BatchedExecutor KV-Fork 번역기
+│   │   ├── Audio/                               # SIMD AudioResampler, MicrophoneAutoGain, Seek, DrmSilenceMonitor, Bounded Channel
+│   │   ├── Engines/                             # Sherpa-ONNX VAD/Whisper/SenseVoice/Transducer/NeMoCtc, LLamaSharp BatchedExecutor KV-Fork 번역기
 │   │   ├── Inference/                           # SubtitleOrchestrator, DynamicVadChunker(Pre-Roll), LRU Cache, Glossary, Filter, Preset
-│   │   ├── Models/ & Resources/                 # 모델 도메인 타입 & default_models_manifest.json (14종, ≤2GB)
+│   │   ├── Models/ & Resources/                 # 모델 도메인 타입 & default_models_manifest.json (20종, ≤2GB)
 │   │   ├── Serialization/                       # System.Text.Json Source Generator (CoreJsonContext)
 │   │   ├── Services/                            # ModelManager, DownloadManager, SafModelImporter, HotSwapCoordinator
 │   │   ├── Transcript/                          # SubtitleHistoryStore & .srt/.txt Exporter
-│   │   └── Ui/                                  # OverlayStyleSettings, ModelCatalogPresenter, QuickTileStateController
+│   │   └── Ui/                                  # OverlayStyleSettings, ViewingProfileCatalog, ModelPresetCatalog, ModelCatalogPresenter, QuickTileStateController
 │   └── GalaxyLiveSubtitle.Android/              # net11.0-android (ARM64) Galaxy 호스트 앱
 │       ├── Activities/                          # SettingsActivity, MediaProjectionTrampolineActivity
 │       ├── Overlay/                             # OverlayWindowManager (2단/Roll-up/버블/드래그/Fade-out)
@@ -195,7 +217,7 @@ GalaxyLiveSubtitle/
 │       ├── Runtime/                             # SubtitleRuntimeHost (화면 꺼짐 자동 일시정지 & 라이프사이클)
 │       └── Services/                            # AudioCaptureForegroundService, SubtitleTileService (퀵 타일)
 └── tests/
-    └── GalaxyLiveSubtitle.Tests/                # 265개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
+    └── GalaxyLiveSubtitle.Tests/                # 276개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
 ```
 
 ### 참고 문서

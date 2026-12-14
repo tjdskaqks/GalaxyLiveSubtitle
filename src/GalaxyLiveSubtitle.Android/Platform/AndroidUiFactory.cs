@@ -344,7 +344,7 @@ public static class AndroidUiFactory
         strip.SetPadding(stripPad, stripPad, stripPad, stripPad);
 
         var buttons = new TextView[options.Length];
-        var currentIndex = Math.Clamp(initialIndex, 0, Math.Max(0, options.Length - 1));
+        var currentIndex = initialIndex < 0 ? -1 : Math.Clamp(initialIndex, 0, Math.Max(0, options.Length - 1));
 
         void ApplyVisualSelection(int selectedIdx)
         {
@@ -418,7 +418,7 @@ public static class AndroidUiFactory
         };
         var row = new LinearLayout(context) { Orientation = Orientation.Horizontal };
         var chips = new TextView[options.Length];
-        var currentIndex = Math.Clamp(initialIndex, 0, Math.Max(0, options.Length - 1));
+        var currentIndex = initialIndex < 0 ? -1 : Math.Clamp(initialIndex, 0, Math.Max(0, options.Length - 1));
 
         void ApplySelection(int selectedIdx)
         {
@@ -468,6 +468,6 @@ public static class AndroidUiFactory
             ViewGroup.LayoutParams.MatchParent,
             ViewGroup.LayoutParams.WrapContent));
 
-        return (wrapper, idx => ApplySelection(Math.Clamp(idx, 0, Math.Max(0, chips.Length - 1))));
+        return (wrapper, idx => ApplySelection(idx < 0 ? -1 : Math.Clamp(idx, 0, Math.Max(0, chips.Length - 1))));
     }
 }
