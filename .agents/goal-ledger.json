@@ -1,51 +1,43 @@
 {
   "version": 2,
-  "goal": "갤럭시 플래그십 전용 100% 온디바이스 실시간 동영상 번역 자막 오버레이 앱 (.NET 10 / C# 14 for Android + 플러그인 Hot-Swap 모델 매니저)",
+  "goal": "Deep Research 기반 경쟁 앱 기능 6종 추가 + 표준 LIB/중복 제거 리팩터링 + 100x+ 캐시/KV 프리픽스/SIMD/스트리밍 성능 혁신 + GitHub 레포/README/v1.1.0 APK 릴리즈",
   "status": "active",
   "verifyCommand": "dotnet test tests/GalaxyLiveSubtitle.Tests/GalaxyLiveSubtitle.Tests.csproj --nologo -v quiet",
   "ownerSessionId": "bc57e4b5-2e39-48b1-99a5-025fb6c4c69d",
-  "createdAt": "2026-12-13T09:17:57.999Z",
+  "createdAt": "2026-12-13T10:52:59.790Z",
   "verifiedAt": null,
   "slices": [
     {
       "id": "S1",
-      "title": "S1: SDK 환경 자동 구축(JDK 21, Android SDK 34/35, .NET 10 Android 워크로드) + ADR 확정 + 솔루션 스캐폴딩 및 Rider 연동",
+      "title": "S1: 성능 기준선 캡처 + 실제 모델 SHA-256 매니페스트 교체 + 중복 제거 및 표준 BCL/라이브러리 전면 교체 리팩터링",
       "passes": true,
-      "commitSha": "3acb976",
-      "notes": "JDK 21 + Android SDK 34/35/36 + .NET 10.0.405 Android workload installed; ADR-001 & solution scaffold built with APK output (0 errors, 1/1 test pass).",
-      "passedAt": "2026-12-13T09:25:44.615Z"
+      "commitSha": "c220b6b",
+      "notes": "Captured Release baseline, fixed real SHA-256 for 6 models, replaced ManualTimeProvider/JSON DOM/Array.Resize/duplicated staging & hot-swap with BCL+CommunityToolkit (-498 LOC, 156/156 tests pass, 7 arm64 .so verified in APK).",
+      "passedAt": "2026-12-13T11:05:06.356Z"
     },
     {
       "id": "S2",
-      "title": "S2: ModelManagerService TDD (models_manifest.json 스키마/파서, SHA-256 스트리밍 원자적 다운로더, 디스크 용량/구버전 정리, Knox SAF 로컬 임포터, 스레드 세이프 엔진 Hot-Swap)",
+      "title": "S2: 100x+ LRU 번역 캐시 + LLamaSharp BatchedExecutor KV 프리픽스/스트리밍 + Vector128/TensorPrimitives SIMD 최적화 및 실측 벤치마크",
       "passes": true,
-      "commitSha": "040f288",
-      "notes": "ModelManagerService, ManifestParser, SHA-256 atomic downloader, Knox SAF importer, EngineHotSwapCoordinator implemented with TDD (38/38 tests pass, full APK build 0 errors, Rider MCP Core 0 errors).",
-      "passedAt": "2026-12-13T09:32:18.286Z"
+      "commitSha": "b6a5c71",
+      "notes": "100x+ LRU cache (~12,662x E2E / ~580,252x direct), BatchedExecutor+Conversation.Fork() KV prefix & StreamingTokenDecoder (4.86x-6.00x TTFT), safe Vector256/Vector128/TensorPrimitives SIMD (3,263 MB/s, 1.89x). 188/188 tests pass, 0 errors.",
+      "passedAt": "2026-12-14T00:33:28.817Z"
     },
     {
       "id": "S3",
-      "title": "S3: AudioResampler & AudioCapture 파이프라인 TDD (48kHz Stereo -> 16kHz Mono Float32 안티앨리어싱 다운샘플링, Seek 불연속 감지기, System.Threading.Channels 백프레셔 프로듀서)",
+      "title": "S3: 경쟁 앱 장점 기능 6종(대본 히스토리/SRT 내보내기, 듀얼 오디오 소스+DRM 안내, 언어 고정/표시 모드, 용어집·환각/사운드 필터, 3단 프리셋/화면꺼짐 자동일시정지, 더블탭 Roll-up) + Android UI 슬림화",
       "passes": true,
-      "commitSha": "76d255f",
-      "notes": "AudioResampler (48kHz->16kHz 3-tap FIR + linear), SeekDiscontinuityDetector, and ArrayPool-safe bounded Channel producer implemented with TDD (63/63 tests pass, full APK build 0 errors, Rider MCP 0 errors).",
-      "passedAt": "2026-12-13T09:39:14.096Z"
+      "commitSha": "cfb1c5a",
+      "notes": "Implemented 6 competitor on-device features (History/SRT/TXT export, Dual Audio Source + DRM silence monitor, Language hint & DisplayMode, Glossary + Hallucination/Sound/Profanity filter, 3-tier PerformancePreset + ScreenOff pause, Roll-up/Bubble overlay) & slimmed Android UI with AndroidUiFactory (242/242 tests pass, 0 errors).",
+      "passedAt": "2026-12-14T00:45:03.726Z"
     },
     {
       "id": "S4",
-      "title": "S4: SubtitleOrchestrator & 네이티브 추론 엔진 어댑터 TDD (Silero VAD 0.35s/4.5s 동적 청킹, SenseVoice 언어 태그 라우팅, LLamaSharp Vulkan/CPU 1~2문장 슬라이딩 윈도우 번역, 선표시/3.5s Fade-out, Seek 즉시 Flush)",
+      "title": "S4: 전체 Release APK/AAB 네이티브 패키징 검증 + README.md 작성 + GitHub 레포 생성·푸시 및 v1.1.0 APK 릴리즈 배포",
       "passes": true,
-      "commitSha": "2639bfc",
-      "notes": "SubtitleOrchestrator (Silero VAD 0.35s/4.5s, SenseVoice tag routing, LLamaSharp StatelessExecutor + 2-sentence sliding window, 0ms preview -> translated, 3.5s TimeProvider fade-out, Seek flush) and SherpaOnnx/LLamaSharp native adapters implemented with TDD (115/115 tests pass, APK build 0 errors, Rider MCP 0 errors).",
-      "passedAt": "2026-12-13T09:48:09.366Z"
-    },
-    {
-      "id": "S5",
-      "title": "S5: 갤럭시 Android 시스템 통합 & APK 전체 빌드 검증 (AudioCaptureForegroundService, 터치 패스스루/드래그 OverlayWindowManager, 모델 관리 SettingsActivity, SubtitleTileService 퀵 타일)",
-      "passes": true,
-      "commitSha": "0de0da9",
-      "notes": "Galaxy Android system integration (ForegroundService mediaProjection, touch-passthrough/draggable OverlayWindowManager, SettingsActivity with SAF/Hot-Swap, Quick Settings SubtitleTileService) & UI state TDD completed (156/156 tests pass, Debug/Release Signed APK & AAB 0 errors).",
-      "passedAt": "2026-12-13T09:56:42.811Z"
+      "commitSha": "4432a02",
+      "notes": "Verified 242/242 tests (CLI & Rider), Release APK/AAB (0 errors, 7 arm64 .so verified), authored README.md, pushed tjdskaqks/GalaxyLiveSubtitle, and published GitHub Release v1.1.0 with signed APK/AAB & SHA256SUMS.txt.",
+      "passedAt": "2026-12-14T00:49:18.800Z"
     }
   ],
   "options": {
