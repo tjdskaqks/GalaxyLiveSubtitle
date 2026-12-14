@@ -85,6 +85,12 @@ public sealed record OverlayStyleSettings
 
     public int OffsetY { get; init; }
 
+    public int LandscapeOffsetX { get; init; }
+
+    public int LandscapeOffsetY { get; init; }
+
+    public bool HasCustomLandscapePosition { get; init; }
+
     public bool IsDragEditMode { get; init; }
 
     public SubtitleDisplayMode DisplayMode { get; init; } = SubtitleDisplayMode.Bilingual;
@@ -114,12 +120,18 @@ public sealed record OverlayStyleSettings
         bool isMinimizedBubble = false,
         SubtitleThemePreset themePreset = SubtitleThemePreset.CinemaScrim,
         OverlayPositionPreset positionPreset = OverlayPositionPreset.ShortFormSafe,
-        BilingualLineOrder bilingualOrder = BilingualLineOrder.KoreanTop)
+        BilingualLineOrder bilingualOrder = BilingualLineOrder.KoreanTop,
+        int landscapeOffsetX = 0,
+        int landscapeOffsetY = 0,
+        bool hasCustomLandscapePosition = false)
     {
         FontSizeSp = fontSizeSp;
         BackgroundAlphaPercent = backgroundAlphaPercent;
         OffsetX = offsetX;
         OffsetY = offsetY;
+        LandscapeOffsetX = landscapeOffsetX;
+        LandscapeOffsetY = landscapeOffsetY;
+        HasCustomLandscapePosition = hasCustomLandscapePosition;
         IsDragEditMode = isDragEditMode;
         DisplayMode = displayMode;
         IsRollUpMode = isRollUpMode;

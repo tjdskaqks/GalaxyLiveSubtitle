@@ -18,12 +18,14 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
     private readonly SubtitleHistoryStore? _historyStore;
     private readonly DrmSilenceMonitor? _drmSilenceMonitor;
     private readonly int _maxCachedPhraseLength;
+    private readonly bool _enableCommonPhraseFastPath;
     private readonly TimeSpan _streamingThrottleInterval;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _fadeOutDuration;
     private readonly string _defaultPromptTemplate;
 
-    private readonly SemaphoreSlim _processingLock = new(1, 1);
+    private readonly SemaphoreSlim _stage1Lock = new(1, 1);
+    private readonly SemaphoreSlim _stage2Lock = new(1, 1);
     private readonly Lock _gateLock = new();
     private readonly Lock _vadLock = new();
     private readonly Lock _stateLock = new();
@@ -41,6 +43,7 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
     private volatile bool _isPaused;
 
     private CancellationTokenSource _seekCts = new();
+    private MtWorkQueue? _activeMtQueue;
     private ITimer? _fadeOutTimer;
     private long _activeFadeUtteranceId;
     private DetectedLanguage _activeFadeLanguage;
@@ -90,6 +93,7 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         _historyStore = historyStore;
         _drmSilenceMonitor = drmSilenceMonitor;
         _maxCachedPhraseLength = opts.MaxCachedPhraseLength;
+        _enableCommonPhraseFastPath = opts.EnableCommonPhraseFastPath;
         _streamingThrottleInterval = streamingThrottle;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _sessionStartTimestamp = _timeProvider.GetTimestamp();
@@ -177,11 +181,40 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         ArgumentNullException.ThrowIfNull(reader);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-        await foreach (var packet in reader.ReadAllAsync(ct).ConfigureAwait(false))
+        var mtQueue = new MtWorkQueue();
+        lock (_stateLock)
         {
-            using (packet)
+            _activeMtQueue = mtQueue;
+        }
+
+        var mtWorkerTask = RunTranslationWorkerAsync(mtQueue, ct);
+        try
+        {
+            await foreach (var packet in reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
-                await ProcessPacketAsync(packet, ct).ConfigureAwait(false);
+                using (packet)
+                {
+                    await ProcessPacketStage1Async(packet, mtQueue, ct).ConfigureAwait(false);
+                }
+            }
+        }
+        finally
+        {
+            mtQueue.Complete();
+        }
+
+        try
+        {
+            await mtWorkerTask.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_stateLock)
+            {
+                if (ReferenceEquals(_activeMtQueue, mtQueue))
+                {
+                    _activeMtQueue = null;
+                }
             }
         }
     }
@@ -209,12 +242,28 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             }
         }
 
+        var acquiredStage1 = false;
+        var acquiredStage2 = false;
         try
         {
-            await _processingLock.WaitAsync(ct).ConfigureAwait(false);
+            await _stage1Lock.WaitAsync(ct).ConfigureAwait(false);
+            acquiredStage1 = true;
+
+            await _stage2Lock.WaitAsync(ct).ConfigureAwait(false);
+            acquiredStage2 = true;
         }
         catch
         {
+            if (acquiredStage2)
+            {
+                _stage2Lock.Release();
+            }
+
+            if (acquiredStage1)
+            {
+                _stage1Lock.Release();
+            }
+
             lock (_gateLock)
             {
                 if (_isPaused)
@@ -245,28 +294,34 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
 
         if (shouldRelease)
         {
-            _processingLock.Release();
+            _stage2Lock.Release();
+            _stage1Lock.Release();
             signalToComplete?.TrySetResult();
         }
     }
 
-    private async Task ProcessPacketAsync(AudioFramePacket packet, CancellationToken runCt)
+    private async Task WaitWhilePausedAsync(CancellationToken ct)
+    {
+        Task waitTask;
+        lock (_gateLock)
+        {
+            waitTask = _resumeSignal.Task;
+        }
+
+        await waitTask.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task ProcessPacketStage1Async(AudioFramePacket packet, MtWorkQueue mtQueue, CancellationToken runCt)
     {
         while (true)
         {
             if (_isPaused)
             {
-                Task waitTask;
-                lock (_gateLock)
-                {
-                    waitTask = _resumeSignal.Task;
-                }
-
-                await waitTask.WaitAsync(runCt).ConfigureAwait(false);
+                await WaitWhilePausedAsync(runCt).ConfigureAwait(false);
                 continue;
             }
 
-            await _processingLock.WaitAsync(runCt).ConfigureAwait(false);
+            await _stage1Lock.WaitAsync(runCt).ConfigureAwait(false);
             try
             {
                 if (_isPaused)
@@ -274,21 +329,31 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
                     continue;
                 }
 
-                await ProcessPacketCoreAsync(packet, runCt).ConfigureAwait(false);
+                await ProcessPacketCoreAsync(packet, mtQueue, runCt).ConfigureAwait(false);
                 return;
             }
             finally
             {
-                _processingLock.Release();
+                _stage1Lock.Release();
             }
         }
     }
 
-    private async Task ProcessPacketCoreAsync(AudioFramePacket packet, CancellationToken runCt)
+    private async Task ProcessPacketCoreAsync(AudioFramePacket packet, MtWorkQueue mtQueue, CancellationToken runCt)
     {
+        var vadEngine = Volatile.Read(ref _vadProvider)?.Invoke();
+
         if (packet.IsDiscontinuity)
         {
-            PerformSeekFlush();
+            // Immediately discard partial pre-seek speech in Stage 1 so post-seek audio starts clean,
+            // and enqueue a SeekBarrier so Stage 2 clears context/timer in exact stream order.
+            lock (_vadLock)
+            {
+                _chunker.Reset(vadEngine);
+            }
+
+            mtQueue.EnqueueSeekBarrier(MtWorkItem.CreateSeekBarrier());
+
             if (packet.Length == 0)
             {
                 return;
@@ -301,7 +366,6 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             _drmSilenceMonitor?.ObserveFrame(packet.Span, config.AudioSource);
         }
 
-        var vadEngine = Volatile.Read(ref _vadProvider)?.Invoke();
         if (vadEngine is null || packet.Length == 0)
         {
             return;
@@ -315,11 +379,11 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
 
         foreach (var chunk in chunks)
         {
-            await ProcessUtteranceChunkAsync(chunk, runCt).ConfigureAwait(false);
+            await TranscribeChunkStage1Async(chunk, mtQueue, runCt).ConfigureAwait(false);
         }
     }
 
-    private async Task ProcessUtteranceChunkAsync(float[] speechChunk, CancellationToken runCt)
+    private async Task TranscribeChunkStage1Async(float[] speechChunk, MtWorkQueue mtQueue, CancellationToken runCt)
     {
         var sttEngine = Volatile.Read(ref _sttProvider)?.Invoke();
         if (sttEngine is null)
@@ -364,6 +428,84 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         }
 
         var utteranceId = Interlocked.Increment(ref _nextUtteranceId);
+        mtQueue.EnqueueUtterance(MtWorkItem.CreateUtterance(
+            utteranceId: utteranceId,
+            epoch: epoch,
+            parsed: parsed,
+            filteredStt: filteredStt,
+            config: config));
+    }
+
+    private async Task RunTranslationWorkerAsync(MtWorkQueue mtQueue, CancellationToken runCt)
+    {
+        while (true)
+        {
+            var (hasItem, item) = await mtQueue.ReadNextAsync(runCt).ConfigureAwait(false);
+            if (!hasItem)
+            {
+                break;
+            }
+
+            await ProcessMtWorkItemAsync(item, runCt).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ProcessMtWorkItemAsync(MtWorkItem item, CancellationToken runCt)
+    {
+        while (true)
+        {
+            if (_isPaused)
+            {
+                await WaitWhilePausedAsync(runCt).ConfigureAwait(false);
+                continue;
+            }
+
+            await _stage2Lock.WaitAsync(runCt).ConfigureAwait(false);
+            try
+            {
+                if (_isPaused)
+                {
+                    continue;
+                }
+
+                await ProcessMtWorkItemCoreAsync(item, runCt).ConfigureAwait(false);
+                return;
+            }
+            finally
+            {
+                _stage2Lock.Release();
+            }
+        }
+    }
+
+    private async Task ProcessMtWorkItemCoreAsync(MtWorkItem item, CancellationToken runCt)
+    {
+        if (item.IsSeekBarrier)
+        {
+            CancelFadeOutTimer();
+            _translationContext.Clear();
+
+            var clearedId = Interlocked.Increment(ref _nextUtteranceId);
+            _sink.OnSubtitleChanged(new SubtitleState(
+                UtteranceId: clearedId,
+                Stage: SubtitleStage.Cleared,
+                SourceLanguage: DetectedLanguage.Unknown,
+                PreviewSourceText: null,
+                PrimaryKoreanText: null,
+                IsTranslating: false));
+            return;
+        }
+
+        var epoch = item.Epoch;
+        if (Volatile.Read(ref _seekEpoch) != epoch)
+        {
+            return;
+        }
+
+        var parsed = item.Parsed;
+        var filteredStt = item.FilteredStt;
+        var config = item.Config;
+        var utteranceId = item.UtteranceId;
 
         if (filteredStt.IsSoundEventOnly)
         {
@@ -401,8 +543,44 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         }
 
         var translationEngine = Volatile.Read(ref _translationProvider)?.Invoke();
-        var cacheEligible = false;
 
+        // 0ms curated spoken-phrase fast-path across JA/EN/ZH (bypassed whenever user glossary is active).
+        if (translationEngine is not null &&
+            _enableCommonPhraseFastPath &&
+            config.Glossary.IsEmpty &&
+            CommonSubtitlePhraseBank.TryTranslate(parsed.Language, filteredStt.Text, out var instantPhraseKorean))
+        {
+            var filteredInstant = SubtitleTextFilter.FilterTranslatedOutput(instantPhraseKorean, config.FilterOptions);
+            if (!filteredInstant.IsSuppressed && !string.IsNullOrWhiteSpace(filteredInstant.Text))
+            {
+                CancelFadeOutTimer();
+                if (Volatile.Read(ref _seekEpoch) != epoch)
+                {
+                    return;
+                }
+
+                if (config.MaxContextSentences > 0)
+                {
+                    _translationContext.Add(filteredStt.Text, filteredInstant.Text);
+                }
+
+                EmitAndScheduleFadeOut(
+                    new SubtitleState(
+                        UtteranceId: utteranceId,
+                        Stage: SubtitleStage.Translated,
+                        SourceLanguage: parsed.Language,
+                        PreviewSourceText: filteredStt.Text,
+                        PrimaryKoreanText: filteredInstant.Text,
+                        IsTranslating: false),
+                    epoch,
+                    recordHistory: true,
+                    historySourceText: filteredStt.Text,
+                    historyKoreanText: filteredInstant.Text);
+                return;
+            }
+        }
+
+        var cacheEligible = false;
         if (translationEngine is not null && _translationCache is not null)
         {
             var currentModelId = translationEngine.ModelId;
@@ -467,6 +645,20 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             ScheduleFadeOut(utteranceId, parsed.Language, epoch);
             return;
         }
+
+        CancellationToken seekToken;
+        lock (_stateLock)
+        {
+            if (Volatile.Read(ref _seekEpoch) != epoch)
+            {
+                return;
+            }
+
+            seekToken = _seekCts.Token;
+        }
+
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(runCt, seekToken);
+        var utteranceCt = linkedCts.Token;
 
         var template = Volatile.Read(ref _promptTemplateProvider)?.Invoke();
         if (string.IsNullOrWhiteSpace(template))
@@ -612,6 +804,7 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
     {
         CancellationTokenSource oldSeekCts;
         ITimer? oldTimer;
+        MtWorkQueue? activeQueue;
 
         lock (_stateLock)
         {
@@ -623,7 +816,10 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
             oldTimer = _fadeOutTimer;
             _fadeOutTimer = null;
             _activeFadeUtteranceId = 0;
+            activeQueue = _activeMtQueue;
         }
+
+        activeQueue?.ClearPendingUtterances();
 
         try
         {
@@ -766,13 +962,17 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
 
         ITimer? timerToDispose;
         CancellationTokenSource ctsToDispose;
+        MtWorkQueue? activeQueue;
         lock (_stateLock)
         {
             timerToDispose = _fadeOutTimer;
             _fadeOutTimer = null;
             ctsToDispose = _seekCts;
+            activeQueue = _activeMtQueue;
+            _activeMtQueue = null;
         }
 
+        activeQueue?.Complete();
         timerToDispose?.Dispose();
         try
         {
@@ -788,7 +988,8 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
         {
             _chunker.Dispose();
         }
-        _processingLock.Dispose();
+        _stage1Lock.Dispose();
+        _stage2Lock.Dispose();
     }
 
     private static TaskCompletionSource CreateCompletedTcs()
@@ -808,6 +1009,173 @@ public sealed class SubtitleOrchestrator : IPipelineExecutionGate, IDisposable
     };
 
     private readonly record struct FadeOutToken(long UtteranceId, long Epoch);
+
+    private readonly record struct MtWorkItem(
+        bool IsSeekBarrier,
+        long UtteranceId,
+        long Epoch,
+        ParsedTranscription Parsed,
+        SubtitleFilterResult FilteredStt,
+        RuntimeConfigSnapshot Config)
+    {
+        public static MtWorkItem CreateSeekBarrier()
+            => new(true, 0, 0, default!, default!, default!);
+
+        public static MtWorkItem CreateUtterance(
+            long utteranceId,
+            long epoch,
+            ParsedTranscription parsed,
+            SubtitleFilterResult filteredStt,
+            RuntimeConfigSnapshot config)
+            => new(false, utteranceId, epoch, parsed, filteredStt, config);
+    }
+
+    /// <summary>
+    /// Bounded-lag work queue decoupling Stage 1 (VAD + STT) from Stage 2 (MT + Display).
+    /// Caps pending untranslated utterances to keep live latency tight while guaranteeing
+    /// SeekBarrier markers are never dropped.
+    /// </summary>
+    private sealed class MtWorkQueue
+    {
+        private const int MaxQueuedUtterances = 2;
+
+        private readonly Lock _lock = new();
+        private readonly LinkedList<MtWorkItem> _items = new();
+        private TaskCompletionSource? _waiter;
+        private int _queuedUtterances;
+        private bool _completed;
+
+        public void EnqueueUtterance(MtWorkItem item)
+        {
+            TaskCompletionSource? waiterToWake = null;
+            lock (_lock)
+            {
+                if (_completed)
+                {
+                    return;
+                }
+
+                while (_queuedUtterances >= MaxQueuedUtterances)
+                {
+                    if (!RemoveOldestUtteranceLocked())
+                    {
+                        break;
+                    }
+                }
+
+                _items.AddLast(item);
+                _queuedUtterances++;
+                waiterToWake = TakeWaiterLocked();
+            }
+
+            waiterToWake?.TrySetResult();
+        }
+
+        public void EnqueueSeekBarrier(MtWorkItem barrier)
+        {
+            TaskCompletionSource? waiterToWake = null;
+            lock (_lock)
+            {
+                if (_completed)
+                {
+                    return;
+                }
+
+                _items.AddLast(barrier);
+                waiterToWake = TakeWaiterLocked();
+            }
+
+            waiterToWake?.TrySetResult();
+        }
+
+        public void ClearPendingUtterances()
+        {
+            lock (_lock)
+            {
+                var node = _items.First;
+                while (node is not null)
+                {
+                    var next = node.Next;
+                    if (!node.Value.IsSeekBarrier)
+                    {
+                        _items.Remove(node);
+                        _queuedUtterances = Math.Max(0, _queuedUtterances - 1);
+                    }
+
+                    node = next;
+                }
+            }
+        }
+
+        public void Complete()
+        {
+            TaskCompletionSource? waiterToWake = null;
+            lock (_lock)
+            {
+                _completed = true;
+                waiterToWake = TakeWaiterLocked();
+            }
+
+            waiterToWake?.TrySetResult();
+        }
+
+        public async Task<(bool HasItem, MtWorkItem Item)> ReadNextAsync(CancellationToken ct)
+        {
+            while (true)
+            {
+                Task waitTask;
+                lock (_lock)
+                {
+                    if (_items.First is { } first)
+                    {
+                        var item = first.Value;
+                        _items.RemoveFirst();
+                        if (!item.IsSeekBarrier)
+                        {
+                            _queuedUtterances = Math.Max(0, _queuedUtterances - 1);
+                        }
+
+                        return (true, item);
+                    }
+
+                    if (_completed)
+                    {
+                        return (false, default);
+                    }
+
+                    _waiter ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    waitTask = _waiter.Task;
+                }
+
+                await waitTask.WaitAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        private bool RemoveOldestUtteranceLocked()
+        {
+            var node = _items.First;
+            while (node is not null)
+            {
+                if (!node.Value.IsSeekBarrier)
+                {
+                    _items.Remove(node);
+                    _queuedUtterances = Math.Max(0, _queuedUtterances - 1);
+                    return true;
+                }
+
+                node = node.Next;
+            }
+
+            return false;
+        }
+
+        private TaskCompletionSource? TakeWaiterLocked()
+        {
+            var waiter = _waiter;
+            _waiter = null;
+            return waiter;
+        }
+    }
 
     private sealed record RuntimeConfigSnapshot(
         SubtitleDisplayMode DisplayMode,

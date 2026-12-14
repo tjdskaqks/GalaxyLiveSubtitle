@@ -14,17 +14,18 @@
 ![.NET 11 / C# 14](https://img.shields.io/badge/.NET_11_%2F_C%23_14-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 ![Android ARM64](https://img.shields.io/badge/Android_ARM64-Galaxy_Flagship-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![100% On-Device](https://img.shields.io/badge/Inference-100%25_On--Device-0A7E8C?style=flat-square)
-![279 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-279%2F279_Passing-2EA043?style=flat-square)
-![GitHub Release v1.5.1](https://img.shields.io/badge/Release-v1.5.1-1F6FEB?style=flat-square&logo=github)
+![297 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-297%2F297_Passing-2EA043?style=flat-square)
+![GitHub Release v1.6.0](https://img.shields.io/badge/Release-v1.6.0-1F6FEB?style=flat-square&logo=github)
 
 ---
 
 ## 핵심 특징 & 경쟁 앱 대비 강점
 
-| 영역 | GalaxyLiveSubtitle v1.5.1 | 일반 클라우드/번역 자막 앱 |
+| 영역 | GalaxyLiveSubtitle v1.6.0 | 일반 클라우드/번역 자막 앱 |
 | --- | --- | --- |
-| **학술 논문·One UI 기반 모바일 UX** | **CHI '14·Hoober 엄지 도달 존** 기반 **Samsung One UI 4탭 + 하단 고정 동적 CTA 도크**, OLED True Black(`#000000`) Focus Block 카드, **원탭 시청 프로필(비밀모드·일본어/일반/릴스/현장 통역)**, **WYSIWYG 라이브 자막 프리뷰**, **시나리오별 추천 5종 원터치 설치**, `≥48dp` 터치 타깃 & 시맨틱 햅틱 | 끝없는 단일 설정 스크롤, 원시 ML 용어 나열, 회색 비활성 버튼 벽 |
-| **자막 HCI & 숏폼 Safe-Zone 오버레이** | **Romero-Ortells (2026) 번역 한국어 상단 계층**, **WCAG 2.2 AAA 스크림/진짜 외곽선 4종 테마**, **9:16 릴스·쇼츠 Safe-Zone(하단 24% · 우측 레일 회피)**, **BBC §21.5 스트리밍 좌측 정렬 안티지터** & **CHI '23 140ms 페이드 스무딩** | 릴스 좋아요/댓글 버튼과 자막 겹침, 토큰 추가마다 좌우 흔들림, 가독성 저하 |
+| **학술 논문·One UI 기반 모바일 UX** | **CHI '14·Hoober 엄지 도달 존** 기반 **Samsung One UI 4탭 + 하단 고정 동적 CTA 도크**, OLED True Black(`#000000`) Focus Block 카드 & **고대비 다크 모드 스위치**, **원탭 시청 프로필(비밀모드·일본어/일반/릴스/현장 통역)**, **WYSIWYG 라이브 자막 프리뷰**, **시나리오별 추천 5종 원터치 설치·즉시 전환(Hot-Swap)**, `≥48dp` 터치 타깃 & 시맨틱 햅틱 | 끝없는 단일 설정 스크롤, 원시 ML 용어 나열, 회색 비활성 버튼 벽 |
+| **자막 HCI & 세로/가로 독립 드래그 오버레이** | **Romero-Ortells (2026) 번역 한국어 상단 계층**, **WCAG 2.2 AAA 스크림/진짜 외곽선 4종 테마**, **9:16 릴스·쇼츠 Safe-Zone** 및 **세로/가로모드 독립 드래그 좌표 저장(`OnConfigurationChanged` 실시간 재계산)**, **미니 버블 자유 드래그**, **BBC §21.5 스트리밍 좌측 정렬 안티지터** & **CHI '23 140ms 페이드 스무딩** | 릴스 좋아요/댓글 버튼과 자막 겹침, 회전 시 자막 위치 깨짐, 토큰 추가마다 좌우 흔들림 |
+| **전 언어 초고속 병렬 파이프라인** | **2단계 병렬 오케스트레이션(STT(N+1) ↔ MT(N) 동시 실행)** + **120+ 일상 회화 0ms 즉시 자막(`CommonSubtitlePhraseBank`, 일·영·중)** + **LLamaSharp `FlashAttention`·배치 최적화·동적 토큰 예산·사전 KV 워밍업** + **Zero-Alloc VAD / Zero-Copy STT** + 저지연 VAD 청킹(`200~280ms`) | 순차 블로킹 추론으로 발화 누적 지연, 반복 일상 표현도 매번 LLM 호출 |
 | **프라이버시 & 오프라인 추론** | **100% 온디바이스 제로 클라우드 추론** — 오디오·자막 파이프라인에 네트워크(`HttpClient`) 의존성 0개, 비행기 모드에서도 완전 동작 | 오디오·텍스트 외부 서버 전송 필수, 오프라인 동작 불가 또는 과금 제한 |
 | **한국어 릴스/BGM 특화 STT·VAD** | **Whisper Large-v3 Turbo INT8** 기본 탑재 + **320ms Pre-Roll 링버퍼**·**250ms 분할 오버랩**·이중 무음 지연 제거로 빠른 구어체·강한 배경음악에서도 앞음절 잘림 없는 자막 인식 | 일반 VAD 절단으로 첫 음절 누락, BGM 환경에서 한국어 인식률 급락 |
 | **플러그인 모델 매니저 & Hot-Swap** | 앱 재배포 없이 ≤2GB 최신 모델 **20종**(2026 일본어 전용 `Haas-ja v1.0`·`Parakeet 0.6B JA`·`ReazonSpeech JA-EN`, `Hy-MT 3 1.8B`, `TranslateGemma 4B`, `Kanana-2-o-1.3b` 포함) 다운로드, **Samsung Knox 보안 폴더 SAF 내보내기/일괄 임포트**, **중지 시 활성 모델 즉시 언로드·삭제**, 메모리 안전 **무중단 Hot-Swap**(`Pause → Dispose → Load → Resume`) | 단일 고정 모델 또는 앱 재설치·재시작 필요 |

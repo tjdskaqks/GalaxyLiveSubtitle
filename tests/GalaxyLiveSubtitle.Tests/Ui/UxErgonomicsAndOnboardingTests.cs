@@ -125,6 +125,55 @@ public sealed class UxErgonomicsAndOnboardingTests
         Assert.Equal(126, customLow.OffsetY);
         Assert.True(customHigh.OffsetY <= 2340 - 96 - 120);
         Assert.Equal(12, customLow.OffsetX);
+
+        // Landscape with Portrait custom drag only (HasCustomLandscapePosition=false) falls back cleanly to Landscape BBC bottom safe zone
+        var landscapeFallback = OverlaySafeZoneCalculator.CalculateLayout(
+            screenWidthPx: 2340,
+            screenHeightPx: 1080,
+            statusBarPx: 0,
+            navBarPx: 48,
+            preset: OverlayPositionPreset.Custom,
+            customOffsetX: -120,
+            customOffsetY: 560,
+            customLandscapeOffsetX: 0,
+            customLandscapeOffsetY: 0,
+            hasCustomLandscapePosition: false);
+        Assert.Equal(0, landscapeFallback.OffsetX);
+        Assert.InRange(landscapeFallback.OffsetY, 80, 120);
+
+        // Landscape with explicit landscape drag uses and clamps independent landscape coordinates
+        var landscapeCustom = OverlaySafeZoneCalculator.CalculateLayout(
+            screenWidthPx: 2340,
+            screenHeightPx: 1080,
+            statusBarPx: 0,
+            navBarPx: 48,
+            preset: OverlayPositionPreset.Custom,
+            customOffsetX: -120,
+            customOffsetY: 560,
+            customLandscapeOffsetX: 280,
+            customLandscapeOffsetY: 140,
+            hasCustomLandscapePosition: true);
+        Assert.Equal(280, landscapeCustom.OffsetX);
+        Assert.Equal(140, landscapeCustom.OffsetY);
+
+        // Drag position clamping keeps both X and Y inside visible bounds in Portrait and Landscape
+        var portraitClamped = OverlaySafeZoneCalculator.ClampDragPosition(
+            nextX: 9999,
+            nextY: -50,
+            screenWidthPx: 1080,
+            viewWidthPx: 220,
+            safeZone: customLow);
+        Assert.Equal((1080 / 2) - 110, portraitClamped.ClampedX);
+        Assert.Equal(customLow.MinDragYPx, portraitClamped.ClampedY);
+
+        var landscapeClamped = OverlaySafeZoneCalculator.ClampDragPosition(
+            nextX: -9999,
+            nextY: 5000,
+            screenWidthPx: 2340,
+            viewWidthPx: 300,
+            safeZone: landscapeCustom);
+        Assert.Equal(-((2340 / 2) - 150), landscapeClamped.ClampedX);
+        Assert.Equal(landscapeCustom.MaxDragYPx, landscapeClamped.ClampedY);
     }
 
     [Fact]

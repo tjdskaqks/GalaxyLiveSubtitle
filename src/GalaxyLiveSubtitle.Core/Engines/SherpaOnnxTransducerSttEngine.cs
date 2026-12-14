@@ -132,7 +132,7 @@ public sealed class SherpaOnnxTransducerSttEngine : ISttEngine
                 ObjectDisposedException.ThrowIf(_recognizer is null, this);
 
                 using var stream = _recognizer.CreateStream();
-                stream.AcceptWaveform(_sampleRate, samples16kMono.ToArray());
+                stream.AcceptWaveform(_sampleRate, SherpaOnnxAudioBufferHelper.AsExactArray(samples16kMono));
                 _recognizer.Decode(stream);
 
                 var rawText = stream.Result?.Text?.Trim() ?? string.Empty;

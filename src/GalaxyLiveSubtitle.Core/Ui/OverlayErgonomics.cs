@@ -119,6 +119,29 @@ public static class OverlaySafeZoneCalculator
         OverlayPositionPreset preset,
         int customOffsetX,
         int customOffsetY)
+        => CalculateLayout(
+            screenWidthPx,
+            screenHeightPx,
+            statusBarPx,
+            navBarPx,
+            preset,
+            customOffsetX,
+            customOffsetY,
+            customLandscapeOffsetX: customOffsetX,
+            customLandscapeOffsetY: customOffsetY,
+            hasCustomLandscapePosition: true);
+
+    public static OverlaySafeZoneLayout CalculateLayout(
+        int screenWidthPx,
+        int screenHeightPx,
+        int statusBarPx,
+        int navBarPx,
+        OverlayPositionPreset preset,
+        int customOffsetX,
+        int customOffsetY,
+        int customLandscapeOffsetX,
+        int customLandscapeOffsetY,
+        bool hasCustomLandscapePosition)
     {
         var width = Math.Max(320, screenWidthPx);
         var height = Math.Max(320, screenHeightPx);
@@ -127,7 +150,7 @@ public static class OverlaySafeZoneCalculator
         var isPortrait = height > width;
 
         var minDragY = safeBottom;
-        var maxDragY = Math.Max(minDragY, height - safeTop - 120);
+        var maxDragY = Math.Max(minDragY, height - safeTop - (isPortrait ? 120 : 100));
 
         if (preset == OverlayPositionPreset.TopSafe)
         {
@@ -164,20 +187,41 @@ public static class OverlaySafeZoneCalculator
 
         if (preset == OverlayPositionPreset.Custom)
         {
-            var marginSide = (int)Math.Round(width * (isPortrait ? 0.055 : 0.12));
-            var maxHorizontalShift = Math.Max(0, (width / 2) - marginSide);
-            return new OverlaySafeZoneLayout(
-                AnchorTop: false,
-                OffsetX: Math.Clamp(customOffsetX, -maxHorizontalShift, maxHorizontalShift),
-                OffsetY: Math.Clamp(customOffsetY, minDragY, maxDragY),
-                MarginLeftPx: marginSide,
-                MarginRightPx: marginSide,
-                MaxTextWidthPx: Math.Max(200, width - (marginSide * 2)),
-                MinDragYPx: minDragY,
-                MaxDragYPx: maxDragY);
+            if (isPortrait)
+            {
+                var marginSide = (int)Math.Round(width * 0.055);
+                var maxHorizontalShift = Math.Max(0, (width / 2) - 48);
+                return new OverlaySafeZoneLayout(
+                    AnchorTop: false,
+                    OffsetX: Math.Clamp(customOffsetX, -maxHorizontalShift, maxHorizontalShift),
+                    OffsetY: Math.Clamp(customOffsetY, minDragY, maxDragY),
+                    MarginLeftPx: marginSide,
+                    MarginRightPx: marginSide,
+                    MaxTextWidthPx: Math.Max(200, width - (marginSide * 2)),
+                    MinDragYPx: minDragY,
+                    MaxDragYPx: maxDragY);
+            }
+
+            if (hasCustomLandscapePosition)
+            {
+                var marginSide = (int)Math.Round(width * 0.12);
+                var maxHorizontalShift = Math.Max(0, (width / 2) - 48);
+                return new OverlaySafeZoneLayout(
+                    AnchorTop: false,
+                    OffsetX: Math.Clamp(customLandscapeOffsetX, -maxHorizontalShift, maxHorizontalShift),
+                    OffsetY: Math.Clamp(customLandscapeOffsetY, minDragY, maxDragY),
+                    MarginLeftPx: marginSide,
+                    MarginRightPx: marginSide,
+                    MaxTextWidthPx: Math.Max(200, width - (marginSide * 2)),
+                    MinDragYPx: minDragY,
+                    MaxDragYPx: maxDragY);
+            }
+
+            // Landscape without a dedicated landscape custom drag falls back cleanly to BBC 16:9 bottom safe zone
+            // so a tall portrait custom Y offset never lands across the middle of a landscape video.
         }
 
-        // StandardBottom (and landscape ShortFormSafe): symmetric BBC width margins & compact 9% bottom offset.
+        // StandardBottom (and landscape ShortFormSafe / uncustomized landscape): symmetric BBC width margins & compact 9% bottom offset.
         var standardSide = (int)Math.Round(width * (isPortrait ? 0.06 : 0.12));
         var standardBottomY = Math.Max(safeBottom + 16, (int)Math.Round(height * 0.09));
         return new OverlaySafeZoneLayout(
@@ -189,5 +233,22 @@ public static class OverlaySafeZoneCalculator
             MaxTextWidthPx: Math.Max(200, width - (standardSide * 2)),
             MinDragYPx: minDragY,
             MaxDragYPx: maxDragY);
+    }
+
+    public static (int ClampedX, int ClampedY) ClampDragPosition(
+        int nextX,
+        int nextY,
+        int screenWidthPx,
+        int viewWidthPx,
+        OverlaySafeZoneLayout safeZone)
+    {
+        ArgumentNullException.ThrowIfNull(safeZone);
+
+        var width = Math.Max(320, screenWidthPx);
+        var effectiveHalfView = Math.Clamp(viewWidthPx / 2, 36, Math.Max(36, (width / 2) - 16));
+        var maxHorizontalShift = Math.Max(0, (width / 2) - effectiveHalfView);
+        var clampedX = Math.Clamp(nextX, -maxHorizontalShift, maxHorizontalShift);
+        var clampedY = Math.Clamp(nextY, safeZone.MinDragYPx, safeZone.MaxDragYPx);
+        return (clampedX, clampedY);
     }
 }

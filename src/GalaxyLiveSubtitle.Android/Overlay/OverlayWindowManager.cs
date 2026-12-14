@@ -224,6 +224,19 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         });
     }
 
+    public void OnConfigurationChanged()
+    {
+        RunOnMainThread(() =>
+        {
+            if (_disposed || !_isAttached)
+            {
+                return;
+            }
+
+            ApplyStyleInternal(_styleSettings, updateWindowLayout: true);
+        });
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -702,7 +715,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         _windowManager.UpdateViewLayout(_rootContainer, _layoutParams);
     }
 
-    private OverlaySafeZoneLayout ComputeSafeZone(OverlayStyleSettings settings)
+    private (int Width, int Height, int StatusBarPx, int NavBarPx, bool IsLandscape) GetCurrentDisplayMetrics()
     {
         var dm = _context.Resources?.DisplayMetrics;
         var width = dm?.WidthPixels ?? 1080;
@@ -733,14 +746,28 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             }
         }
 
+        return (width, height, statusBarPx, navBarPx, width > height);
+    }
+
+    private OverlaySafeZoneLayout ComputeSafeZone(OverlayStyleSettings settings)
+    {
+        var display = GetCurrentDisplayMetrics();
         return OverlaySafeZoneCalculator.CalculateLayout(
-            screenWidthPx: width,
-            screenHeightPx: height,
-            statusBarPx: statusBarPx,
-            navBarPx: navBarPx,
+            screenWidthPx: display.Width,
+            screenHeightPx: display.Height,
+            statusBarPx: display.StatusBarPx,
+            navBarPx: display.NavBarPx,
             preset: settings.PositionPreset,
             customOffsetX: settings.OffsetX,
-            customOffsetY: settings.OffsetY);
+            customOffsetY: settings.OffsetY,
+            customLandscapeOffsetX: settings.LandscapeOffsetX,
+            customLandscapeOffsetY: settings.LandscapeOffsetY,
+            hasCustomLandscapePosition: settings.HasCustomLandscapePosition);
+    }
+
+    private void RefreshSafeZoneForDrag()
+    {
+        _currentSafeZone = ComputeSafeZone(_styleSettings);
     }
 
     private int ResolveSystemBarHeightPx(string resourceName, float fallbackDp)
@@ -778,10 +805,18 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             return;
         }
 
-        // Switch anchor to Bottom when user drags freely so Y coordinates stay consistent with saved OffsetY
+        var display = GetCurrentDisplayMetrics();
+        var (clampedX, clampedY) = OverlaySafeZoneCalculator.ClampDragPosition(
+            nextX,
+            nextY,
+            display.Width,
+            _rootContainer.Width,
+            _currentSafeZone);
+
+        // Switch anchor to Bottom when user drags freely so Y coordinates stay consistent with saved offsets
         _layoutParams.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
-        _layoutParams.X = nextX;
-        _layoutParams.Y = Math.Clamp(nextY, _currentSafeZone.MinDragYPx, _currentSafeZone.MaxDragYPx);
+        _layoutParams.X = clampedX;
+        _layoutParams.Y = clampedY;
         _windowManager.UpdateViewLayout(_rootContainer, _layoutParams);
     }
 
@@ -793,12 +828,23 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         }
 
         AndroidUiFactory.PerformSemanticHaptic(_rootContainer, SemanticHapticType.Confirm);
-        PersistAndNotify(_styleSettings with
-        {
-            PositionPreset = OverlayPositionPreset.Custom,
-            OffsetX = _layoutParams.X,
-            OffsetY = _layoutParams.Y
-        });
+        var display = GetCurrentDisplayMetrics();
+        var updated = display.IsLandscape
+            ? _styleSettings with
+            {
+                PositionPreset = OverlayPositionPreset.Custom,
+                LandscapeOffsetX = _layoutParams.X,
+                LandscapeOffsetY = _layoutParams.Y,
+                HasCustomLandscapePosition = true
+            }
+            : _styleSettings with
+            {
+                PositionPreset = OverlayPositionPreset.Custom,
+                OffsetX = _layoutParams.X,
+                OffsetY = _layoutParams.Y
+            };
+
+        PersistAndNotify(updated);
     }
 
     private void OnBubbleTapped()
@@ -893,12 +939,23 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             switch (e.ActionMasked)
             {
                 case MotionEventActions.Down:
+                    owner.RefreshSafeZoneForDrag();
                     _downRawX = e.RawX;
                     _downRawY = e.RawY;
                     _initialX = owner._layoutParams.X;
-                    _initialY = owner._currentSafeZone.AnchorTop
-                        ? Math.Max(owner._currentSafeZone.MinDragYPx, (owner._context.Resources?.DisplayMetrics?.HeightPixels ?? 2340) - owner._layoutParams.Y - 160)
-                        : owner._layoutParams.Y;
+                    if (owner._layoutParams.Gravity.HasFlag(GravityFlags.Top))
+                    {
+                        var display = owner.GetCurrentDisplayMetrics();
+                        var viewHeight = Math.Max(100, owner._rootContainer?.Height ?? 140);
+                        _initialY = Math.Clamp(
+                            display.Height - owner._layoutParams.Y - viewHeight,
+                            owner._currentSafeZone.MinDragYPx,
+                            owner._currentSafeZone.MaxDragYPx);
+                    }
+                    else
+                    {
+                        _initialY = owner._layoutParams.Y;
+                    }
                     _moved = false;
                     return true;
 

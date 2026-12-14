@@ -308,8 +308,18 @@ public static class AndroidUiFactory
         Action<bool> onChanged,
         Func<bool> isSuppressed)
     {
-        var sw = new Switch(context) { Text = label };
-        sw.SetTextColor(TextSecondary);
+        var sw = new Switch(context)
+        {
+            Text = label,
+            ShowText = false,
+            SwitchMinWidth = DpToPx(context, 52),
+            SwitchPadding = DpToPx(context, 12),
+            TrackDrawable = CreateHighContrastSwitchTrack(context),
+            ThumbDrawable = CreateHighContrastSwitchThumb(context),
+            TrackTintList = null,
+            ThumbTintList = null
+        };
+        sw.SetTextColor(TextPrimary);
         sw.SetTextSize(ComplexUnitType.Sp, 13.5f);
         sw.SetMinimumHeight(DpToPx(context, 48));
         sw.SetPadding(0, DpToPx(context, 6), 0, DpToPx(context, 6));
@@ -322,6 +332,52 @@ public static class AndroidUiFactory
             }
         };
         return sw;
+    }
+
+    private static StateListDrawable CreateHighContrastSwitchTrack(Context context)
+    {
+        var trackWidth = DpToPx(context, 52);
+        var trackHeight = DpToPx(context, 28);
+        var radius = DpToPx(context, 14);
+        var stroke = Math.Max(1, DpToPx(context, 1.5f));
+
+        var checkedTrack = CreateRoundedBackground(AccentBlue, radius, AccentCyan, stroke);
+        checkedTrack.SetSize(trackWidth, trackHeight);
+
+        var uncheckedTrack = CreateRoundedBackground(
+            Color.Rgb(51, 65, 85),
+            radius,
+            Color.Rgb(148, 163, 184),
+            stroke);
+        uncheckedTrack.SetSize(trackWidth, trackHeight);
+
+        var states = new StateListDrawable();
+        states.AddState([global::Android.Resource.Attribute.StateChecked], checkedTrack);
+        states.AddState([], uncheckedTrack);
+        return states;
+    }
+
+    private static StateListDrawable CreateHighContrastSwitchThumb(Context context)
+    {
+        var thumbSize = DpToPx(context, 24);
+        var stroke = Math.Max(1, DpToPx(context, 2));
+
+        var checkedThumb = new GradientDrawable();
+        checkedThumb.SetShape(ShapeType.Oval);
+        checkedThumb.SetSize(thumbSize, thumbSize);
+        checkedThumb.SetColor(Color.White);
+        checkedThumb.SetStroke(stroke, AccentBlue);
+
+        var uncheckedThumb = new GradientDrawable();
+        uncheckedThumb.SetShape(ShapeType.Oval);
+        uncheckedThumb.SetSize(thumbSize, thumbSize);
+        uncheckedThumb.SetColor(Color.Rgb(226, 232, 240));
+        uncheckedThumb.SetStroke(stroke, Color.Rgb(51, 65, 85));
+
+        var states = new StateListDrawable();
+        states.AddState([global::Android.Resource.Attribute.StateChecked], checkedThumb);
+        states.AddState([], uncheckedThumb);
+        return states;
     }
 
     /// <summary>

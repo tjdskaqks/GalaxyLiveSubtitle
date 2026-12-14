@@ -65,14 +65,14 @@ public sealed class SettingsActivity : Activity
     private static readonly string[] ModelCategoryFilterOptions = ["전체", "VAD", "STT", "번역(MT)"];
 
     private SubtitleRuntimeHost _host = null!;
-    private readonly Dictionary<string, DownloadProgress> _activeDownloads = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ActiveDownloadTracker _activeDownloads = new();
     private readonly Dictionary<string, (ProgressBar Bar, TextView Label)> _downloadProgressViews = new(StringComparer.OrdinalIgnoreCase);
 
     private ModelsManifest? _manifest;
     private IReadOnlyList<InstalledModelRecord> _installedModels = [];
     private PendingSafImportSession? _pendingSafImport;
     private bool _suppressUiEvents;
-    private bool _isBatchPresetInstalling;
+    private volatile bool _isBatchPresetInstalling;
     private bool _isKnoxTransferBusy;
     private int _activeTabIndex = TabHome;
     private ModelCategory? _selectedModelCategoryFilter;
@@ -566,7 +566,10 @@ public sealed class SettingsActivity : Activity
                 var updated = _host.UpdateStyleSettings(s => s with
                 {
                     PositionPreset = (OverlayPositionPreset)pos,
-                    OffsetX = 0
+                    OffsetX = 0,
+                    LandscapeOffsetX = 0,
+                    LandscapeOffsetY = 0,
+                    HasCustomLandscapePosition = false
                 });
                 SyncStyleControlValues(updated);
             },
@@ -1197,10 +1200,10 @@ public sealed class SettingsActivity : Activity
         try
         {
             _setThemePresetSelection((int)style.ThemePreset);
-            if ((int)style.PositionPreset < PositionPresetOptions.Length)
-            {
-                _setPositionPresetSelection((int)style.PositionPreset);
-            }
+            _setPositionPresetSelection(
+                (int)style.PositionPreset < PositionPresetOptions.Length
+                    ? (int)style.PositionPreset
+                    : -1);
 
             _setBilingualOrderSelection((int)style.BilingualOrder);
             _setDisplayModeSelection((int)style.DisplayMode);
@@ -1240,7 +1243,9 @@ public sealed class SettingsActivity : Activity
             OverlayPositionPreset.ShortFormSafe => "숏폼 안전 (하단 24% · 우측 레일 회피)",
             OverlayPositionPreset.StandardBottom => "일반 영상 하단 (9%)",
             OverlayPositionPreset.TopSafe => "상단 안전 영역 (12%)",
-            _ => $"사용자 드래그 위치 (X:{style.OffsetX}, Y:{style.OffsetY})"
+            _ => style.HasCustomLandscapePosition
+                ? $"사용자 드래그 (세로 X:{style.OffsetX}, Y:{style.OffsetY} · 가로 X:{style.LandscapeOffsetX}, Y:{style.LandscapeOffsetY})"
+                : $"사용자 드래그 위치 (X:{style.OffsetX}, Y:{style.OffsetY})"
         };
         _previewZoneBadge.Text = $"실시간 미리보기 · {zoneLabel}";
 
@@ -1304,7 +1309,7 @@ public sealed class SettingsActivity : Activity
             hasMtModel: hasMt,
             isPipelineRunning: _host.IsRunning,
             audioSource: _host.RuntimePreferences.AudioSource,
-            isDownloadingRecommended: _isBatchPresetInstalling || _activeDownloads.Count > 0);
+            isDownloadingRecommended: _isBatchPresetInstalling || _activeDownloads.HasActiveDownloads);
 
         // Hero status pill
         var isRunning = _host.IsRunning;
@@ -1567,7 +1572,7 @@ public sealed class SettingsActivity : Activity
     private void UpdateKnoxTransferButtonsState()
     {
         var installedCount = _installedModels.Count;
-        var busy = _isKnoxTransferBusy || _isBatchPresetInstalling || _activeDownloads.Count > 0;
+        var busy = _isKnoxTransferBusy || _isBatchPresetInstalling || _activeDownloads.HasActiveDownloads;
         _exportModelsButton.Text = installedCount > 0
             ? $"보안 폴더용 내보내기 ({installedCount}개)"
             : "보안 폴더용 내보내기";
@@ -2145,7 +2150,7 @@ public sealed class SettingsActivity : Activity
                     : $"원터치 설치 및 적용 (추가 {FormatBytes(preset.MissingBytes)})";
                 var btnColor = preset.IsFullyInstalled ? Color.Rgb(5, 150, 105) : AndroidUiFactory.AccentBlue;
                 var actionBtn = AndroidUiFactory.CreateActionButton(this, btnText, btnColor);
-                AndroidUiFactory.ApplyButtonEnabledState(actionBtn, !_isBatchPresetInstalling && _activeDownloads.Count == 0);
+                AndroidUiFactory.ApplyButtonEnabledState(actionBtn, !_isBatchPresetInstalling && !_activeDownloads.HasActiveDownloads);
                 actionBtn.Click += (_, _) =>
                 {
                     AndroidUiFactory.PerformSemanticHaptic(actionBtn, SemanticHapticType.Confirm);
@@ -2187,6 +2192,15 @@ public sealed class SettingsActivity : Activity
 
             foreach (var descriptor in preset.Models)
             {
+                var activeSelection = _host.ActiveSelection;
+                var alreadyActive = (descriptor.Category.SupportsVad() && string.Equals(activeSelection.ActiveVadModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase)) ||
+                                    (descriptor.Category.SupportsStt() && string.Equals(activeSelection.ActiveSttModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase)) ||
+                                    (descriptor.Category.SupportsTranslation() && string.Equals(activeSelection.ActiveTranslationModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase));
+                if (alreadyActive)
+                {
+                    continue;
+                }
+
                 var record = _installedModels.FirstOrDefault(r =>
                     string.Equals(r.ModelId, descriptor.Id, StringComparison.OrdinalIgnoreCase));
                 if (record is not null)
@@ -2197,11 +2211,6 @@ public sealed class SettingsActivity : Activity
 
             RunOnUiThread(() =>
             {
-                RefreshStorageSummary();
-                RefreshReadinessAndRuntimeViews();
-                SyncViewingProfileSummary(_host.RuntimePreferences, _host.StyleSettings);
-                RenderPresetBundles();
-                RenderModelCards();
                 Toast.MakeText(this, $"'{preset.Title}' 조합 설치 및 활성화 완료!", ToastLength.Short)?.Show();
             });
         }
@@ -2210,11 +2219,6 @@ public sealed class SettingsActivity : Activity
             var readable = FormatTransferError(ex);
             RunOnUiThread(() =>
             {
-                RefreshStorageSummary();
-                RefreshReadinessAndRuntimeViews();
-                SyncViewingProfileSummary(_host.RuntimePreferences, _host.StyleSettings);
-                RenderPresetBundles();
-                RenderModelCards();
                 Toast.MakeText(this, $"추천 조합 설치 중단: {readable}", ToastLength.Long)?.Show();
             });
         }
@@ -2223,8 +2227,11 @@ public sealed class SettingsActivity : Activity
             _isBatchPresetInstalling = false;
             RunOnUiThread(() =>
             {
+                RefreshStorageSummary();
                 RefreshReadinessAndRuntimeViews();
+                SyncViewingProfileSummary(_host.RuntimePreferences, _host.StyleSettings);
                 RenderPresetBundles();
+                RenderModelCards();
             });
         }
     }
@@ -2244,7 +2251,7 @@ public sealed class SettingsActivity : Activity
             catalogModels: _manifest.Models,
             installedModels: _installedModels,
             activeSelection: _host.ActiveSelection,
-            activeDownloads: _activeDownloads,
+            activeDownloads: _activeDownloads.GetSnapshot(),
             isPipelineRunning: _host.IsRunning);
 
         var cards = ModelCatalogPresenter.FilterByCategory(allCards, _selectedModelCategoryFilter);
@@ -2456,24 +2463,30 @@ public sealed class SettingsActivity : Activity
         ModelDescriptor descriptor,
         Func<IProgress<DownloadProgress>, Task> transferOperation)
     {
-        _activeDownloads[descriptor.Id] = new DownloadProgress(
+        var initialProgress = new DownloadProgress(
             descriptor.Id,
             descriptor.FileName,
             0,
             descriptor.TotalRequiredBytes,
             0,
             DownloadPhase.CheckingStorage);
+        var transferToken = _activeDownloads.BeginTransfer(descriptor.Id, initialProgress);
         RunOnUiThread(() =>
         {
             RefreshReadinessAndRuntimeViews();
+            RenderPresetBundles();
             RenderModelCards();
         });
 
         var progress = new Progress<DownloadProgress>(p =>
         {
+            if (!_activeDownloads.TryReportProgress(descriptor.Id, transferToken, p))
+            {
+                return;
+            }
+
             RunOnUiThread(() =>
             {
-                _activeDownloads[descriptor.Id] = p;
                 if (_downloadProgressViews.TryGetValue(descriptor.Id, out var views))
                 {
                     views.Bar.Visibility = ViewStates.Visible;
@@ -2491,7 +2504,7 @@ public sealed class SettingsActivity : Activity
         }
         finally
         {
-            RunOnUiThread(() => _activeDownloads.Remove(descriptor.Id));
+            _activeDownloads.CompleteTransfer(descriptor.Id, transferToken);
         }
     }
 

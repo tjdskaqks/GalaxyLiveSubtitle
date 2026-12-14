@@ -39,7 +39,7 @@ public sealed class NativeEngineAdaptersTests
         Assert.Equal("/models/turbo-tokens.txt", config.ModelConfig.Tokens);
         Assert.Equal("transcribe", config.ModelConfig.Whisper.Task);
         Assert.Equal(string.Empty, config.ModelConfig.Whisper.Language);
-        Assert.Equal(300, config.ModelConfig.Whisper.TailPaddings);
+        Assert.Equal(120, config.ModelConfig.Whisper.TailPaddings);
         Assert.Equal(4, config.ModelConfig.NumThreads);
         Assert.Equal("cpu", config.ModelConfig.Provider);
     }
@@ -57,7 +57,7 @@ public sealed class NativeEngineAdaptersTests
         Assert.Equal("/models/model.int8.onnx", config.ModelConfig.SenseVoice.Model);
         Assert.Equal("auto", config.ModelConfig.SenseVoice.Language);
         Assert.Equal(1, config.ModelConfig.SenseVoice.UseInverseTextNormalization);
-        Assert.Equal(2, config.ModelConfig.NumThreads);
+        Assert.Equal(4, config.ModelConfig.NumThreads);
         Assert.Equal("cpu", config.ModelConfig.Provider);
     }
 
@@ -121,6 +121,20 @@ public sealed class NativeEngineAdaptersTests
         Assert.Equal(512u, loadSpec.ContextSize);
         Assert.Equal(28, loadSpec.GpuLayerCount);
         Assert.Equal(4, loadSpec.Threads);
+        Assert.Equal(128u, loadSpec.BatchSize);
+        Assert.Equal(128u, loadSpec.UBatchSize);
+        Assert.InRange(loadSpec.BatchThreads, 4, 6);
+        Assert.Equal(2u, loadSpec.SeqMax);
+        Assert.True(loadSpec.FlashAttention);
+        Assert.True(loadSpec.KvUnified);
+
+        // Adaptive dynamic token budget scales cleanly with utterance length
+        var shortBudget = LlamaSharpTranslationEngine.ComputeDynamicMaxTokens("<|im_start|>user\nすごい<|im_end|>\n<|im_start|>assistant\n", 96);
+        var longBudget = LlamaSharpTranslationEngine.ComputeDynamicMaxTokens(
+            "<|im_start|>user\nThis is a much longer spoken dialogue line with multiple clauses to translate naturally.<|im_end|>\n<|im_start|>assistant\n",
+            96);
+        Assert.InRange(shortBudget, 28, 40);
+        Assert.Equal(96, longBudget);
 
         // Negative GPU layer requests are clamped to 0 (CPU ARM64 NEON)
         var clampedSpec = LlamaSharpTranslationEngine.BuildModelLoadSpec(
@@ -509,5 +523,51 @@ public sealed class NativeEngineAdaptersTests
             Assert.DoesNotContain(typeof(HttpClient), ctorParams);
             Assert.DoesNotContain(typeof(HttpClient), fieldTypes);
         }
+    }
+
+    [Fact]
+    public void SherpaOnnxAudioBufferHelper_ReturnsSameArrayWithoutCopy_WhenExactLength()
+    {
+        var original = new float[1600];
+        original[0] = 0.25f;
+        original[^1] = -0.5f;
+
+        var exact = SherpaOnnxAudioBufferHelper.AsExactArray(original.AsMemory());
+        Assert.Same(original, exact);
+
+        var sliced = SherpaOnnxAudioBufferHelper.AsExactArray(original.AsMemory(10, 500));
+        Assert.NotSame(original, sliced);
+        Assert.Equal(500, sliced.Length);
+    }
+
+    [Fact]
+    public void VadWindowAccumulator_EmitsExact512SampleWindowsAcrossArbitraryFrameSizes()
+    {
+        var accumulator = new VadWindowAccumulator(windowSize: 512);
+        var emittedCounts = 0;
+        var lastFirstSample = -1f;
+
+        // Feed five 320-sample (20ms) frames = 1,600 samples -> 3 full 512 windows (1,536) + 64 pending
+        for (var frame = 0; frame < 5; frame++)
+        {
+            var chunk = new float[320];
+            for (var i = 0; i < chunk.Length; i++)
+            {
+                chunk[i] = (frame * 320) + i;
+            }
+
+            emittedCounts += accumulator.Feed(chunk, window =>
+            {
+                Assert.Equal(512, window.Length);
+                lastFirstSample = window[0];
+            });
+        }
+
+        Assert.Equal(3, emittedCounts);
+        Assert.Equal(64, accumulator.PendingCount);
+        Assert.Equal(1024f, lastFirstSample);
+
+        accumulator.Reset();
+        Assert.Equal(0, accumulator.PendingCount);
     }
 }

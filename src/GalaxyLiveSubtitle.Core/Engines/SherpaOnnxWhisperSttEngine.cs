@@ -8,7 +8,7 @@ public sealed record SherpaOnnxWhisperOptions(
     int FeatureDim = 80,
     string Language = "",
     string Task = "transcribe",
-    int TailPaddings = 300,
+    int TailPaddings = 120,
     int NumThreads = 4,
     string Provider = "cpu");
 
@@ -121,7 +121,7 @@ public sealed class SherpaOnnxWhisperSttEngine : ISttEngine
                     stream.SetOption("language", languageHint.Trim().ToLowerInvariant());
                 }
 
-                stream.AcceptWaveform(_sampleRate, samples16kMono.ToArray());
+                stream.AcceptWaveform(_sampleRate, SherpaOnnxAudioBufferHelper.AsExactArray(samples16kMono));
                 _recognizer.Decode(stream);
 
                 var rawText = stream.Result?.Text?.Trim() ?? string.Empty;

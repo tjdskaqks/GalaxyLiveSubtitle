@@ -30,7 +30,8 @@ public sealed record SubtitleOrchestratorOptions(
     string? DefaultPromptTemplate = null,
     int TranslationCacheCapacity = TranslationLruCache.DefaultCapacity,
     int MaxCachedPhraseLength = 48,
-    TimeSpan? StreamingThrottleInterval = null)
+    TimeSpan? StreamingThrottleInterval = null,
+    bool EnableCommonPhraseFastPath = true)
 {
     public static readonly TimeSpan DefaultFadeOutDuration = TimeSpan.FromMilliseconds(3_500);
     public static readonly TimeSpan DefaultStreamingThrottleInterval = TimeSpan.FromMilliseconds(35);

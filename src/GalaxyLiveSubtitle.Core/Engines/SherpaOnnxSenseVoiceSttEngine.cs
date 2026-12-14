@@ -9,7 +9,7 @@ public sealed record SherpaOnnxSenseVoiceOptions(
     int FeatureDim = 80,
     string Language = "auto",
     bool UseInverseTextNormalization = true,
-    int NumThreads = 2,
+    int NumThreads = 4,
     string Provider = "cpu");
 
 public sealed class SherpaOnnxSenseVoiceSttEngine : ISttEngine
@@ -94,7 +94,7 @@ public sealed class SherpaOnnxSenseVoiceSttEngine : ISttEngine
                 ObjectDisposedException.ThrowIf(_recognizer is null, this);
 
                 using var stream = _recognizer.CreateStream();
-                stream.AcceptWaveform(_sampleRate, samples16kMono.ToArray());
+                stream.AcceptWaveform(_sampleRate, SherpaOnnxAudioBufferHelper.AsExactArray(samples16kMono));
                 _recognizer.Decode(stream);
 
                 var result = stream.Result;

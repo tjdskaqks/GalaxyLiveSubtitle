@@ -85,7 +85,7 @@ public sealed class SubtitleRuntimeHost
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
-        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.5.1");
+        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.6.0");
 
         ModelManager = new ModelManagerService(
             modelsRootDirectory: ModelsRootDirectory,
@@ -335,7 +335,44 @@ public sealed class SubtitleRuntimeHost
         {
             var profile = PerformancePresetProfile.Resolve(RuntimePreferences.Preset);
             llamaEngine.SetMaxTokens(profile.MaxTokens);
+            ScheduleBackgroundPrefixPrewarm(llamaEngine, descriptor.PromptTemplate);
         }
+    }
+
+    private void ScheduleBackgroundPrefixPrewarm(LlamaSharpTranslationEngine llamaEngine, string? promptTemplate)
+    {
+        var template = string.IsNullOrWhiteSpace(promptTemplate)
+            ? SlidingWindowTranslationContext.DefaultPromptTemplate
+            : promptTemplate;
+        var sampleLang = RuntimePreferences.LanguageHint switch
+        {
+            SpokenLanguageHint.En => DetectedLanguage.En,
+            SpokenLanguageHint.Zh => DetectedLanguage.Zh,
+            _ => DetectedLanguage.Ja
+        };
+        var dummyContext = new SlidingWindowTranslationContext(maxSentences: 1);
+        var samplePrompt = dummyContext.BuildPrompt(template, sampleLang, "warmup");
+        var (systemPrefix, _) = LlamaPromptSplitter.SplitSystemPrefixAndUserTurn(samplePrompt);
+        if (string.IsNullOrEmpty(systemPrefix))
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await llamaEngine.PrewarmSystemPrefixAsync(systemPrefix).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or OperationCanceledException)
+            {
+                // Ignored if model was swapped or disposed during prewarm.
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(LogTag, $"Background KV prefix prewarm skipped: {ex.Message}");
+            }
+        });
     }
 
     public async Task<bool> DeleteInstalledModelAsync(

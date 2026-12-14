@@ -13,9 +13,9 @@ namespace GalaxyLiveSubtitle.Tests.Inference;
 public sealed class PerformancePresetAndS3OrchestratorTests
 {
     [Theory]
-    [InlineData(PerformancePreset.UltraFast, 260, 3_500, 0, 64)]
-    [InlineData(PerformancePreset.Balanced, 350, 4_500, 1, 96)]
-    [InlineData(PerformancePreset.HighQuality, 550, 5_500, 2, 144)]
+    [InlineData(PerformancePreset.UltraFast, 200, 2_800, 0, 64)]
+    [InlineData(PerformancePreset.Balanced, 280, 3_600, 1, 96)]
+    [InlineData(PerformancePreset.HighQuality, 450, 5_000, 2, 144)]
     public void PerformancePresetProfile_Resolve_MatchesExactSpec(
         PerformancePreset preset,
         int expectedSilenceMs,

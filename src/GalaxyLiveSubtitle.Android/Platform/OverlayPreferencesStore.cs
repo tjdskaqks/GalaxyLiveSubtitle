@@ -16,6 +16,9 @@ public sealed class OverlayPreferencesStore
     private const string KeyBackgroundAlphaPercent = "overlay_bg_alpha_percent";
     private const string KeyOffsetX = "overlay_offset_x";
     private const string KeyOffsetY = "overlay_offset_y";
+    private const string KeyLandscapeOffsetX = "overlay_landscape_offset_x";
+    private const string KeyLandscapeOffsetY = "overlay_landscape_offset_y";
+    private const string KeyHasCustomLandscapePosition = "overlay_has_custom_landscape";
     private const string KeyDisplayMode = "overlay_display_mode";
     private const string KeyIsRollUpMode = "overlay_rollup_mode";
     private const string KeyIsMinimizedBubble = "overlay_minimized_bubble";
@@ -55,6 +58,9 @@ public sealed class OverlayPreferencesStore
             var alphaPercent = _preferences.GetInt(KeyBackgroundAlphaPercent, OverlayStyleSettings.DefaultBackgroundAlphaPercent);
             var offsetX = _preferences.GetInt(KeyOffsetX, 0);
             var offsetY = _preferences.GetInt(KeyOffsetY, 96);
+            var landscapeOffsetX = _preferences.GetInt(KeyLandscapeOffsetX, 0);
+            var landscapeOffsetY = _preferences.GetInt(KeyLandscapeOffsetY, 96);
+            var hasCustomLandscape = _preferences.GetBoolean(KeyHasCustomLandscapePosition, false);
             var displayModeRaw = _preferences.GetInt(KeyDisplayMode, (int)SubtitleDisplayMode.Bilingual);
             var displayMode = Enum.IsDefined(typeof(SubtitleDisplayMode), displayModeRaw)
                 ? (SubtitleDisplayMode)displayModeRaw
@@ -85,7 +91,10 @@ public sealed class OverlayPreferencesStore
                 isMinimizedBubble: isMinimized,
                 themePreset: themePreset,
                 positionPreset: positionPreset,
-                bilingualOrder: bilingualOrder);
+                bilingualOrder: bilingualOrder,
+                landscapeOffsetX: landscapeOffsetX,
+                landscapeOffsetY: landscapeOffsetY,
+                hasCustomLandscapePosition: hasCustomLandscape);
         }
     }
 
@@ -105,6 +114,9 @@ public sealed class OverlayPreferencesStore
             editor.PutInt(KeyBackgroundAlphaPercent, settings.BackgroundAlphaPercent);
             editor.PutInt(KeyOffsetX, settings.OffsetX);
             editor.PutInt(KeyOffsetY, settings.OffsetY);
+            editor.PutInt(KeyLandscapeOffsetX, settings.LandscapeOffsetX);
+            editor.PutInt(KeyLandscapeOffsetY, settings.LandscapeOffsetY);
+            editor.PutBoolean(KeyHasCustomLandscapePosition, settings.HasCustomLandscapePosition);
             editor.PutInt(KeyDisplayMode, (int)settings.DisplayMode);
             editor.PutBoolean(KeyIsRollUpMode, settings.IsRollUpMode);
             editor.PutBoolean(KeyIsMinimizedBubble, settings.IsMinimizedBubble);

@@ -17,8 +17,9 @@ public sealed record SherpaOnnxVadOptions(
 public sealed class SherpaOnnxVadEngine : IVadEngine
 {
     private readonly Lock _lock = new();
-    private readonly float[] _vadWindow;
+    private readonly VadWindowAccumulator _accumulator;
     private VoiceActivityDetector? _detector;
+    private bool _lastSpeechDetected;
     private int _disposed;
 
     public SherpaOnnxVadEngine(string modelId, string modelPath, SherpaOnnxVadOptions? options = null)
@@ -35,7 +36,7 @@ public sealed class SherpaOnnxVadEngine : IVadEngine
         var config = BuildConfig(modelPath, opts);
 
         ModelId = modelId;
-        _vadWindow = new float[Math.Max(1, opts.WindowSize)];
+        _accumulator = new VadWindowAccumulator(Math.Max(1, opts.WindowSize));
         _detector = new VoiceActivityDetector(config, opts.BufferSizeInSeconds);
     }
 
@@ -75,44 +76,34 @@ public sealed class SherpaOnnxVadEngine : IVadEngine
         {
             ObjectDisposedException.ThrowIf(_detector is null, this);
 
-            if (samples16kMono.Length == _vadWindow.Length)
+            var detector = _detector;
+            var anySpeech = false;
+            var emitted = _accumulator.Feed(samples16kMono, window =>
             {
-                samples16kMono.CopyTo(_vadWindow);
-                _detector.AcceptWaveform(_vadWindow);
-            }
-            else if (samples16kMono.Length > _vadWindow.Length)
-            {
-                var offset = 0;
-                while (offset + _vadWindow.Length <= samples16kMono.Length)
+                detector.AcceptWaveform(window);
+                var isSpeech = detector.IsSpeechDetected();
+
+                // Drain internal completed segment queue so native circular buffer never grows unbounded
+                // during multi-hour viewing sessions while DynamicVadChunker owns utterance framing.
+                var drainedSegment = false;
+                while (!detector.IsEmpty())
                 {
-                    samples16kMono.Slice(offset, _vadWindow.Length).CopyTo(_vadWindow);
-                    _detector.AcceptWaveform(_vadWindow);
-                    offset += _vadWindow.Length;
+                    detector.Pop();
+                    drainedSegment = true;
                 }
 
-                if (offset < samples16kMono.Length)
+                if (isSpeech || drainedSegment)
                 {
-                    _detector.AcceptWaveform(samples16kMono[offset..].ToArray());
+                    anySpeech = true;
                 }
-            }
-            else
+            });
+
+            if (emitted > 0)
             {
-                // Preserve exact P/Invoke waveform length for sub-window chunks so trailing zeros never pollute VAD state.
-                _detector.AcceptWaveform(samples16kMono.ToArray());
+                _lastSpeechDetected = anySpeech;
             }
 
-            var isSpeech = _detector.IsSpeechDetected();
-
-            // Drain internal completed segment queue so native circular buffer never grows unbounded
-            // during multi-hour viewing sessions while DynamicVadChunker owns utterance framing.
-            var drainedSegment = false;
-            while (!_detector.IsEmpty())
-            {
-                _detector.Pop();
-                drainedSegment = true;
-            }
-
-            return isSpeech || drainedSegment;
+            return _lastSpeechDetected;
         }
     }
 
@@ -130,6 +121,8 @@ public sealed class SherpaOnnxVadEngine : IVadEngine
                 return;
             }
 
+            _accumulator.Reset();
+            _lastSpeechDetected = false;
             _detector.Reset();
             _detector.Clear();
         }

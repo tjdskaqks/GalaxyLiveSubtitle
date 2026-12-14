@@ -17,7 +17,13 @@ public sealed record LlamaTranslationOptions(
     float TopP = 0.9f,
     IReadOnlyList<string>? AntiPrompts = null,
     string? CustomVulkanLibraryPath = null,
-    bool UseGreedySampling = true)
+    bool UseGreedySampling = true,
+    uint BatchSize = 128,
+    uint UBatchSize = 128,
+    int? BatchThreads = null,
+    uint SeqMax = 2,
+    bool UseFlashAttention = true,
+    bool UseUnifiedKvCache = true)
 {
     public static readonly IReadOnlyList<string> DefaultAntiPrompts =
     [
@@ -36,7 +42,13 @@ public sealed record LlamaModelLoadSpec(
     string ModelPath,
     uint ContextSize,
     int GpuLayerCount,
-    int Threads);
+    int Threads,
+    uint BatchSize = 128,
+    uint UBatchSize = 128,
+    int BatchThreads = 4,
+    uint SeqMax = 2,
+    bool FlashAttention = true,
+    bool KvUnified = true);
 
 /// <summary>
 /// Pure managed helper that splits ChatML, EXAONE 4.0, and Tencent Hunyuan (HY-MT1.5) prompts into an
@@ -281,24 +293,51 @@ public sealed class LlamaSharpTranslationEngine : IStreamingTranslationEngine
             recommendedGpuLayerCount,
             _options.CustomVulkanLibraryPath);
 
-        var candidateParams = BuildModelParams(modelPath, probe.EffectiveGpuLayerCount, _options);
-        try
+        (_weights, _executor, _modelParams, EffectiveGpuLayerCount) =
+            LoadWeightsAndExecutorWithFallback(modelPath, probe.EffectiveGpuLayerCount, _options);
+        ModelId = modelId;
+    }
+
+    private static (LLamaWeights Weights, BatchedExecutor Executor, ModelParams Params, int EffectiveGpuLayers)
+        LoadWeightsAndExecutorWithFallback(
+            string modelPath,
+            int requestedGpuLayers,
+            LlamaTranslationOptions options)
+    {
+        var candidates = new List<(int GpuLayers, LlamaTranslationOptions Opts)>
         {
-            _weights = LLamaWeights.LoadFromFile(candidateParams);
-            _modelParams = candidateParams;
-            EffectiveGpuLayerCount = probe.EffectiveGpuLayerCount;
-        }
-        catch when (probe.EffectiveGpuLayerCount > 0)
+            (requestedGpuLayers, options)
+        };
+
+        if (requestedGpuLayers > 0)
         {
-            // Automatic CPU ARM64 NEON fallback if Vulkan layer offload fails at weight load time
-            var cpuParams = BuildModelParams(modelPath, effectiveGpuLayerCount: 0, _options);
-            _weights = LLamaWeights.LoadFromFile(cpuParams);
-            _modelParams = cpuParams;
-            EffectiveGpuLayerCount = 0;
+            candidates.Add((0, options));
         }
 
-        _executor = new BatchedExecutor(_weights, _modelParams);
-        ModelId = modelId;
+        if (options.UseFlashAttention || options.UseUnifiedKvCache)
+        {
+            candidates.Add((0, options with { UseFlashAttention = false, UseUnifiedKvCache = false }));
+        }
+
+        Exception? lastError = null;
+        foreach (var (gpuLayers, candidateOptions) in candidates)
+        {
+            LLamaWeights? weights = null;
+            try
+            {
+                var modelParams = BuildModelParams(modelPath, gpuLayers, candidateOptions);
+                weights = LLamaWeights.LoadFromFile(modelParams);
+                var executor = new BatchedExecutor(weights, modelParams);
+                return (weights, executor, modelParams, Math.Max(0, gpuLayers));
+            }
+            catch (Exception ex)
+            {
+                weights?.Dispose();
+                lastError = ex;
+            }
+        }
+
+        throw lastError ?? new InvalidOperationException($"Failed to load GGUF model '{modelPath}'.");
     }
 
     public string ModelId { get; }
@@ -326,12 +365,25 @@ public sealed class LlamaSharpTranslationEngine : IStreamingTranslationEngine
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelPath);
         var opts = options ?? new LlamaTranslationOptions();
+        var threads = Math.Max(1, opts.Threads);
+        var batchThreads = opts.BatchThreads.HasValue
+            ? Math.Max(1, opts.BatchThreads.Value)
+            : Math.Clamp(Environment.ProcessorCount >= 8 ? 6 : 4, threads, 6);
+        var batchSize = Math.Clamp(opts.BatchSize, 32u, Math.Max(32u, opts.ContextSize));
+        var uBatchSize = Math.Clamp(opts.UBatchSize, 32u, batchSize);
+        var seqMax = Math.Max(2u, opts.SeqMax);
 
         return new LlamaModelLoadSpec(
             ModelPath: modelPath,
             ContextSize: opts.ContextSize,
             GpuLayerCount: Math.Max(0, effectiveGpuLayerCount),
-            Threads: opts.Threads);
+            Threads: threads,
+            BatchSize: batchSize,
+            UBatchSize: uBatchSize,
+            BatchThreads: batchThreads,
+            SeqMax: seqMax,
+            FlashAttention: opts.UseFlashAttention,
+            KvUnified: opts.UseUnifiedKvCache);
     }
 
     public static ModelParams BuildModelParams(
@@ -345,8 +397,94 @@ public sealed class LlamaSharpTranslationEngine : IStreamingTranslationEngine
         {
             ContextSize = spec.ContextSize,
             GpuLayerCount = spec.GpuLayerCount,
-            Threads = spec.Threads
+            Threads = spec.Threads,
+            BatchThreads = spec.BatchThreads,
+            BatchSize = spec.BatchSize,
+            UBatchSize = spec.UBatchSize,
+            SeqMax = spec.SeqMax,
+            FlashAttention = spec.FlashAttention,
+            KVUnified = spec.KvUnified ? true : null
         };
+    }
+
+    /// <summary>
+    /// Computes an adaptive per-utterance token cap proportional to the source utterance length so
+    /// short 2-10 character lines cannot waste time in runaway decode loops while long sentences retain full budget.
+    /// </summary>
+    public static int ComputeDynamicMaxTokens(string userTurnPrompt, int configuredMaxTokens)
+    {
+        var maxCap = Math.Max(1, configuredMaxTokens);
+        if (string.IsNullOrWhiteSpace(userTurnPrompt))
+        {
+            return maxCap;
+        }
+
+        // Isolate the actual source line when sliding-window context or ChatML/Gemma/EXAONE markers are present.
+        var span = userTurnPrompt.AsSpan();
+        var userMarkerIdx = span.LastIndexOf("<|im_start|>user".AsSpan(), StringComparison.Ordinal);
+        if (userMarkerIdx >= 0)
+        {
+            span = span[(userMarkerIdx + "<|im_start|>user".Length)..];
+        }
+        else
+        {
+            var exaoneUserIdx = span.LastIndexOf("[|user|]".AsSpan(), StringComparison.Ordinal);
+            if (exaoneUserIdx >= 0)
+            {
+                span = span[(exaoneUserIdx + "[|user|]".Length)..];
+            }
+            else
+            {
+                var lastNewline = span.LastIndexOf('\n');
+                if (lastNewline >= 0 && lastNewline + 1 < span.Length)
+                {
+                    span = span[(lastNewline + 1)..];
+                }
+            }
+        }
+
+        var endIdx = span.IndexOf("<|im_end|>".AsSpan(), StringComparison.Ordinal);
+        if (endIdx < 0) endIdx = span.IndexOf("[|endofturn|]".AsSpan(), StringComparison.Ordinal);
+        if (endIdx < 0) endIdx = span.IndexOf("<｜hy_Assistant｜>".AsSpan(), StringComparison.Ordinal);
+        if (endIdx < 0) endIdx = span.IndexOf("<end_of_turn>".AsSpan(), StringComparison.Ordinal);
+        if (endIdx >= 0)
+        {
+            span = span[..endIdx];
+        }
+
+        var effectiveChars = span.Trim().Length;
+        if (effectiveChars <= 0)
+        {
+            return Math.Min(28, maxCap);
+        }
+
+        var dynamicBudget = (int)Math.Ceiling(effectiveChars * 2.5) + 20;
+        var minFloor = Math.Min(28, maxCap);
+        return Math.Clamp(dynamicBudget, minFloor, maxCap);
+    }
+
+    public async Task PrewarmSystemPrefixAsync(string systemPrefix, CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(systemPrefix) || Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        await _inferenceLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_weights is null || _executor is null || Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            await EnsurePinnedPrefixAsync(systemPrefix, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _inferenceLock.Release();
+        }
     }
 
     public static InferenceParams BuildInferenceParams(LlamaTranslationOptions? options = null)
@@ -440,7 +578,7 @@ public sealed class LlamaSharpTranslationEngine : IStreamingTranslationEngine
             var filter = new StreamingAntiPromptFilter(_antiPrompts);
             var vocab = _weights.Vocab;
 
-            var maxTokens = Volatile.Read(ref _maxTokens);
+            var maxTokens = ComputeDynamicMaxTokens(userTurnPrompt, Volatile.Read(ref _maxTokens));
             for (var i = 0; i < maxTokens; i++)
             {
                 ct.ThrowIfCancellationRequested();

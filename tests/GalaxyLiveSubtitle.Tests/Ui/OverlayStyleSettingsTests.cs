@@ -115,6 +115,32 @@ public sealed class OverlayStyleSettingsTests
     }
 
     [Fact]
+    public void LandscapeOffsets_DefaultToZeroAndPreservePortraitCoordinatesIndependently()
+    {
+        var defaults = new OverlayStyleSettings();
+        Assert.Equal(0, defaults.LandscapeOffsetX);
+        Assert.Equal(0, defaults.LandscapeOffsetY);
+        Assert.False(defaults.HasCustomLandscapePosition);
+
+        var dragged = defaults with
+        {
+            PositionPreset = OverlayPositionPreset.Custom,
+            OffsetX = -40,
+            OffsetY = 560,
+            LandscapeOffsetX = 120,
+            LandscapeOffsetY = 84,
+            HasCustomLandscapePosition = true
+        };
+
+        Assert.Equal(OverlayPositionPreset.Custom, dragged.PositionPreset);
+        Assert.Equal(-40, dragged.OffsetX);
+        Assert.Equal(560, dragged.OffsetY);
+        Assert.Equal(120, dragged.LandscapeOffsetX);
+        Assert.Equal(84, dragged.LandscapeOffsetY);
+        Assert.True(dragged.HasCustomLandscapePosition);
+    }
+
+    [Fact]
     public void RuntimePreferences_DefaultsMatchExpectedProfile()
     {
         var prefs = SubtitleRuntimePreferences.Default;

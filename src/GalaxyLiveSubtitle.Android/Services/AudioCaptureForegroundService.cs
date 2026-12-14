@@ -108,6 +108,12 @@ public sealed class AudioCaptureForegroundService : Service
 
     public override IBinder? OnBind(Intent? intent) => null;
 
+    public override void OnConfigurationChanged(global::Android.Content.Res.Configuration? newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        _overlayManager?.OnConfigurationChanged();
+    }
+
     public override void OnCreate()
     {
         base.OnCreate();
@@ -373,8 +379,12 @@ public sealed class AudioCaptureForegroundService : Service
                 host.UpdateStyleSettings(
                     s => s with
                     {
+                        PositionPreset = persisted.PositionPreset,
                         OffsetX = persisted.OffsetX,
                         OffsetY = persisted.OffsetY,
+                        LandscapeOffsetX = persisted.LandscapeOffsetX,
+                        LandscapeOffsetY = persisted.LandscapeOffsetY,
+                        HasCustomLandscapePosition = persisted.HasCustomLandscapePosition,
                         IsRollUpMode = persisted.IsRollUpMode,
                         IsMinimizedBubble = persisted.IsMinimizedBubble
                     },

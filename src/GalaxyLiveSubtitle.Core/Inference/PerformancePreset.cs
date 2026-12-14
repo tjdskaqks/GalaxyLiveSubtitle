@@ -27,20 +27,20 @@ public sealed record PerformancePresetProfile(
     {
         PerformancePreset.UltraFast => new PerformancePresetProfile(
             PerformancePreset.UltraFast,
-            SilenceFlushMs: 260,
-            MaxUtteranceMs: 3_500,
+            SilenceFlushMs: 200,
+            MaxUtteranceMs: 2_800,
             MaxContextSentences: 0,
             MaxTokens: 64),
         PerformancePreset.Balanced => new PerformancePresetProfile(
             PerformancePreset.Balanced,
-            SilenceFlushMs: 350,
-            MaxUtteranceMs: 4_500,
+            SilenceFlushMs: 280,
+            MaxUtteranceMs: 3_600,
             MaxContextSentences: 1,
             MaxTokens: 96),
         PerformancePreset.HighQuality => new PerformancePresetProfile(
             PerformancePreset.HighQuality,
-            SilenceFlushMs: 550,
-            MaxUtteranceMs: 5_500,
+            SilenceFlushMs: 450,
+            MaxUtteranceMs: 5_000,
             MaxContextSentences: 2,
             MaxTokens: 144),
         _ => throw new ArgumentOutOfRangeException(nameof(preset), preset, "Unsupported performance preset.")

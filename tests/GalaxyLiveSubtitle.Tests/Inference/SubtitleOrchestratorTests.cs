@@ -656,6 +656,88 @@ public sealed class SubtitleOrchestratorTests
         Assert.DoesNotContain(sink.Events, e => e.PrimaryKoreanText?.Contains("절대") == true);
     }
 
+    [Fact]
+    public async Task PipelinedExecution_TranscribesNextUtteranceInParallel_WhilePreviousUtteranceIsTranslating()
+    {
+        var sink = new RecordingSink();
+        var time = new FakeTimeProvider();
+        using var vad = new AmplitudeVadEngine();
+
+        var sttCalls = 0;
+        var secondSttCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stt = new FakeSttEngine((_, _) =>
+        {
+            var n = Interlocked.Increment(ref sttCalls);
+            if (n == 2)
+            {
+                secondSttCompleted.TrySetResult();
+            }
+
+            return Task.FromResult(n == 1
+                ? new SttTranscriptionResult("<|ja|><|Speech|>最初の長いセリフです", null)
+                : new SttTranscriptionResult("<|ja|><|Speech|>二番目のセリフです", null));
+        });
+
+        var firstTranslateEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowFirstTranslateFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var capturedPrompts = new ConcurrentQueue<string>();
+
+        using var mt = new FakeTranslationEngine(async (prompt, ct) =>
+        {
+            capturedPrompts.Enqueue(prompt);
+            if (capturedPrompts.Count == 1)
+            {
+                firstTranslateEntered.TrySetResult();
+                await allowFirstTranslateFinish.Task.WaitAsync(ct);
+                return "첫 번째 긴 대사입니다";
+            }
+
+            return "두 번째 대사입니다";
+        });
+
+        using var orchestrator = new SubtitleOrchestrator(
+            sink,
+            vadProvider: () => vad,
+            sttProvider: () => stt,
+            translationProvider: () => mt,
+            timeProvider: time);
+
+        var channel = Channel.CreateUnbounded<AudioFramePacket>();
+        var runTask = orchestrator.RunAsync(channel.Reader);
+
+        // Utterance 1 enters Stage 2 MT and blocks on gate
+        await channel.Writer.WriteAsync(CreateSpeechPacket(6_400, 0));
+        await channel.Writer.WriteAsync(CreateSilencePacket(6_400, 400));
+        await firstTranslateEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        // Feed Utterance 2 while Utterance 1 is STILL translating!
+        await channel.Writer.WriteAsync(CreateSpeechPacket(6_400, 1_000));
+        await channel.Writer.WriteAsync(CreateSilencePacket(6_400, 1_400));
+
+        // Stage 1 MUST complete Utterance 2 STT in parallel BEFORE Utterance 1 MT is unblocked!
+        await secondSttCompleted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(2, Volatile.Read(ref sttCalls));
+        Assert.False(allowFirstTranslateFinish.Task.IsCompleted);
+
+        // Release Utterance 1 MT -> both translate in strict display order with sliding context preserved
+        allowFirstTranslateFinish.SetResult();
+        channel.Writer.Complete();
+        await runTask;
+
+        Assert.Equal(4, sink.Events.Count);
+        Assert.Equal(SubtitleStage.PreviewOriginal, sink.Events[0].Stage);
+        Assert.Equal(SubtitleStage.Translated, sink.Events[1].Stage);
+        Assert.Equal("첫 번째 긴 대사입니다", sink.Events[1].PrimaryKoreanText);
+        Assert.Equal(SubtitleStage.PreviewOriginal, sink.Events[2].Stage);
+        Assert.Equal(SubtitleStage.Translated, sink.Events[3].Stage);
+        Assert.Equal("두 번째 대사입니다", sink.Events[3].PrimaryKoreanText);
+
+        var prompts = capturedPrompts.ToArray();
+        Assert.Equal(2, prompts.Length);
+        Assert.Contains("最初の長いセリフです", prompts[1]);
+        Assert.Contains("첫 번째 긴 대사입니다", prompts[1]);
+    }
+
     private sealed class FakeStreamingTranslationEngine(
         Func<string, string, CancellationToken, IAsyncEnumerable<string>> streamFactory,
         string modelId = "fake-streaming-mt") : IStreamingTranslationEngine
