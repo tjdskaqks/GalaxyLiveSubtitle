@@ -38,7 +38,8 @@ public sealed record SubtitleRuntimePreferences(
     PerformancePreset Preset = PerformancePreset.Balanced,
     bool ShowSoundEventLabels = true,
     bool MaskProfanity = false,
-    string GlossaryText = "")
+    string GlossaryText = "",
+    bool AutoFallbackToMicrophone = true)
 {
     public static SubtitleRuntimePreferences Default { get; } = new();
 

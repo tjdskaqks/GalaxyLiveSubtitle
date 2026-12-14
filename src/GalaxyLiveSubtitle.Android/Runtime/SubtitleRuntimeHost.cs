@@ -54,7 +54,9 @@ public sealed class SubtitleRuntimeHost
         _styleSettings = PreferencesStore.LoadStyleSettings();
         _runtimePreferences = PreferencesStore.LoadRuntimePreferences();
         HistoryStore = new SubtitleHistoryStore();
-        DrmSilenceMonitor = new DrmSilenceMonitor();
+        var audioManager = applicationContext.GetSystemService(Context.AudioService) as global::Android.Media.AudioManager;
+        DrmSilenceMonitor = new DrmSilenceMonitor(
+            isSystemMediaPlayingProvider: audioManager is not null ? () => audioManager.IsMusicActive : null);
         _broadcastSink = new BroadcastSubtitleSink(OnBroadcastSubtitleChanged);
 
         // Inference orchestrator is 100% on-device with zero network/HttpClient references.
@@ -69,7 +71,7 @@ public sealed class SubtitleRuntimeHost
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
-        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.4.1");
+        _settingsCatalogHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GalaxyLiveSubtitle/1.4.2");
 
         ModelManager = new ModelManagerService(
             modelsRootDirectory: ModelsRootDirectory,

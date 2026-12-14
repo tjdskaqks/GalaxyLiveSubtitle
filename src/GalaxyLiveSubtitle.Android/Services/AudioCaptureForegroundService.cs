@@ -1,3 +1,4 @@
+using Android;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
@@ -8,6 +9,8 @@ using Android.OS;
 using Android.Runtime;
 using Android.Service.QuickSettings;
 using Android.Util;
+using Android.Widget;
+using GalaxyLiveSubtitle.Android.Activities;
 using GalaxyLiveSubtitle.Android.Overlay;
 using GalaxyLiveSubtitle.Android.Runtime;
 using GalaxyLiveSubtitle.Core.Audio;
@@ -31,6 +34,7 @@ public sealed class AudioCaptureForegroundService : Service
     public const string ActionStop = "com.galaxylivesubtitle.app.action.STOP_CAPTURE";
     public const string ActionToggleDrag = "com.galaxylivesubtitle.app.action.TOGGLE_DRAG";
     public const string ActionToggleBubble = "com.galaxylivesubtitle.app.action.TOGGLE_BUBBLE";
+    public const string ActionSwitchToMicrophone = "com.galaxylivesubtitle.app.action.SWITCH_TO_MIC";
     public const string ExtraResultCode = "com.galaxylivesubtitle.app.extra.RESULT_CODE";
     public const string ExtraResultData = "com.galaxylivesubtitle.app.extra.RESULT_DATA";
 
@@ -53,6 +57,9 @@ public sealed class AudioCaptureForegroundService : Service
     private ScreenPowerReceiver? _screenReceiver;
     private AudioSourceMode _activeAudioSource = AudioSourceMode.InternalMedia;
     private volatile bool _isScreenOffPaused;
+    private volatile bool _hasMicFgsEligibility;
+    private volatile bool _isAutoFallbackMicActive;
+    private Handler? _mainHandler;
 
     public static Intent CreateStartIntent(Context context, int resultCode, Intent resultData)
     {
@@ -91,11 +98,19 @@ public sealed class AudioCaptureForegroundService : Service
         return intent;
     }
 
+    public static Intent CreateSwitchToMicrophoneIntent(Context context)
+    {
+        var intent = new Intent(context, typeof(AudioCaptureForegroundService));
+        intent.SetAction(ActionSwitchToMicrophone);
+        return intent;
+    }
+
     public override IBinder? OnBind(Intent? intent) => null;
 
     public override void OnCreate()
     {
         base.OnCreate();
+        _mainHandler = new Handler(Looper.MainLooper!);
         _runtimeHost = SubtitleRuntimeHost.GetOrCreate(this);
         EnsureNotificationChannel();
         RegisterScreenPowerReceiver();
@@ -134,9 +149,24 @@ public sealed class AudioCaptureForegroundService : Service
             return StartCommandResult.Sticky;
         }
 
+        if (string.Equals(action, ActionSwitchToMicrophone, StringComparison.Ordinal))
+        {
+            if (CheckSelfPermission(Manifest.Permission.RecordAudio) != Permission.Granted)
+            {
+                Toast.MakeText(this, "마이크 권한이 필요합니다. 앱 설정에서 오디오 권한을 허용해 주세요.", ToastLength.Long)?.Show();
+                var settingsIntent = new Intent(this, typeof(SettingsActivity));
+                settingsIntent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop);
+                StartActivity(settingsIntent);
+                return StartCommandResult.Sticky;
+            }
+
+            StartMicrophoneCaptureSession(isAutoFallback: false);
+            return StartCommandResult.NotSticky;
+        }
+
         if (string.Equals(action, ActionStartMicrophone, StringComparison.Ordinal))
         {
-            StartMicrophoneCaptureSession();
+            StartMicrophoneCaptureSession(isAutoFallback: false);
             return StartCommandResult.NotSticky;
         }
 
@@ -162,10 +192,18 @@ public sealed class AudioCaptureForegroundService : Service
         var host = _runtimeHost ??= SubtitleRuntimeHost.GetOrCreate(this);
         CleanupSessionResources();
         _activeAudioSource = AudioSourceMode.InternalMedia;
+        _isAutoFallbackMicActive = false;
         host.UpdateRuntimePreferences(p => p with { AudioSource = AudioSourceMode.InternalMedia }, persist: false);
 
-        // Android 14+ requires passing ONLY the single active ForegroundServiceType (TypeMediaProjection).
-        StartForegroundWithMode(host.StyleSettings, ForegroundService.TypeMediaProjection);
+        // If RECORD_AUDIO is already granted at foreground launch, register BOTH TypeMediaProjection | TypeMicrophone
+        // so we can legally hot-fallback to speaker microphone capture if Samsung Secret Mode / Video Player / DRM
+        // enforces ALLOW_CAPTURE_BY_NONE while the user is watching fullscreen video.
+        var hasMicPermission = CheckSelfPermission(Manifest.Permission.RecordAudio) == Permission.Granted;
+        _hasMicFgsEligibility = hasMicPermission;
+        var fgsType = hasMicPermission && OperatingSystem.IsAndroidVersionAtLeast(30)
+            ? ForegroundService.TypeMediaProjection | ForegroundService.TypeMicrophone
+            : ForegroundService.TypeMediaProjection;
+        StartForegroundWithMode(host.StyleSettings, fgsType);
 
         var resultCode = intent.GetIntExtra(ExtraResultCode, (int)Result.Canceled);
         var resultData = ExtractResultDataIntent(intent);
@@ -227,11 +265,13 @@ public sealed class AudioCaptureForegroundService : Service
         }
     }
 
-    private void StartMicrophoneCaptureSession()
+    private void StartMicrophoneCaptureSession(bool isAutoFallback)
     {
         var host = _runtimeHost ??= SubtitleRuntimeHost.GetOrCreate(this);
         CleanupSessionResources();
         _activeAudioSource = AudioSourceMode.Microphone;
+        _isAutoFallbackMicActive = isAutoFallback;
+        _hasMicFgsEligibility = true;
         host.UpdateRuntimePreferences(p => p with { AudioSource = AudioSourceMode.Microphone }, persist: false);
 
         // Android 14+ requires passing ONLY the single active ForegroundServiceType (TypeMicrophone).
@@ -246,8 +286,12 @@ public sealed class AudioCaptureForegroundService : Service
 
         try
         {
-            var (audioRecord, sampleRateHz, channels, bufferSizeBytes) = CreateMicrophoneAudioRecord();
+            var (audioRecord, sampleRateHz, channels, bufferSizeBytes) = CreateMicrophoneAudioRecord(preferSpeakerPlayback: true);
             StartPipelineWithAudioRecord(host, audioRecord, sampleRateHz, channels, bufferSizeBytes);
+            if (isAutoFallback)
+            {
+                _overlayManager?.ShowTransientStatusBanner("🔒 비밀모드·보호 오디오 감지 → 스피커 마이크 자동 전환", 3800);
+            }
         }
         catch (Exception ex)
         {
@@ -256,43 +300,49 @@ public sealed class AudioCaptureForegroundService : Service
         }
     }
 
-    private static (AudioRecord Record, int SampleRateHz, int Channels, int BufferSizeBytes) CreateMicrophoneAudioRecord()
+    private static (AudioRecord Record, int SampleRateHz, int Channels, int BufferSizeBytes) CreateMicrophoneAudioRecord(bool preferSpeakerPlayback = false)
     {
         int[] candidateRates = [MicPreferredSampleRateHz, MediaCaptureSampleRateHz];
+        AudioSource[] candidateSources = preferSpeakerPlayback
+            ? [AudioSource.Mic, AudioSource.VoiceRecognition]
+            : [AudioSource.VoiceRecognition, AudioSource.Mic];
 
-        foreach (var rate in candidateRates)
+        foreach (var source in candidateSources)
         {
-            var minBuffer = AudioRecord.GetMinBufferSize(rate, ChannelIn.Mono, Encoding.Pcm16bit);
-            if (minBuffer <= 0)
+            foreach (var rate in candidateRates)
             {
-                continue;
+                var minBuffer = AudioRecord.GetMinBufferSize(rate, ChannelIn.Mono, Encoding.Pcm16bit);
+                if (minBuffer <= 0)
+                {
+                    continue;
+                }
+
+                var frameBytesPer40Ms = rate * sizeof(short) / 25;
+                var bufferSizeBytes = Math.Max(Math.Max(minBuffer, 2048) * 2, frameBytesPer40Ms);
+
+                var audioFormat = new AudioFormat.Builder()
+                    .SetEncoding(Encoding.Pcm16bit)!
+                    .SetSampleRate(rate)!
+                    .SetChannelMask((ChannelOut)(int)ChannelIn.Mono)!
+                    .Build()!;
+
+                var record = new AudioRecord.Builder()
+                    .SetAudioSource(source)!
+                    .SetAudioFormat(audioFormat)!
+                    .SetBufferSizeInBytes(bufferSizeBytes)!
+                    .Build()!;
+
+                if (record.State == State.Initialized)
+                {
+                    return (record, rate, 1, bufferSizeBytes);
+                }
+
+                record.Release();
+                record.Dispose();
             }
-
-            var frameBytesPer40Ms = rate * sizeof(short) / 25;
-            var bufferSizeBytes = Math.Max(Math.Max(minBuffer, 2048) * 2, frameBytesPer40Ms);
-
-            var audioFormat = new AudioFormat.Builder()
-                .SetEncoding(Encoding.Pcm16bit)!
-                .SetSampleRate(rate)!
-                .SetChannelMask((ChannelOut)(int)ChannelIn.Mono)!
-                .Build()!;
-
-            var record = new AudioRecord.Builder()
-                .SetAudioSource(AudioSource.VoiceRecognition)!
-                .SetAudioFormat(audioFormat)!
-                .SetBufferSizeInBytes(bufferSizeBytes)!
-                .Build()!;
-
-            if (record.State == State.Initialized)
-            {
-                return (record, rate, 1, bufferSizeBytes);
-            }
-
-            record.Release();
-            record.Dispose();
         }
 
-        throw new InvalidOperationException("AudioRecord failed to initialize for Microphone VoiceRecognition capture.");
+        throw new InvalidOperationException("AudioRecord failed to initialize for Microphone capture.");
     }
 
     private void StartPipelineWithAudioRecord(
@@ -524,10 +574,34 @@ public sealed class AudioCaptureForegroundService : Service
 
     private void OnDrmSilenceChanged(object? sender, bool isDrmSuspected)
     {
-        if (_runtimeHost is not null)
+        var host = _runtimeHost;
+        if (host is null)
         {
-            UpdateForegroundNotification(_runtimeHost.StyleSettings);
+            return;
         }
+
+        UpdateForegroundNotification(host.StyleSettings);
+        if (!isDrmSuspected || _activeAudioSource != AudioSourceMode.InternalMedia)
+        {
+            return;
+        }
+
+        if (host.RuntimePreferences.AutoFallbackToMicrophone && _hasMicFgsEligibility)
+        {
+            Log.Info(LogTag, "Protected audio silence detected during active playback; hot-switching to speaker microphone capture.");
+            _mainHandler?.Post(() =>
+            {
+                if (_activeAudioSource == AudioSourceMode.InternalMedia && host.IsRunning)
+                {
+                    StartMicrophoneCaptureSession(isAutoFallback: true);
+                }
+            });
+            return;
+        }
+
+        _overlayManager?.ShowTransientStatusBanner(
+            "🔒 비밀모드·보호 오디오 차단됨 · 상단 알림에서 '마이크 전환'을 눌러주세요",
+            4500);
     }
 
     private void StopSessionAndSelf()
@@ -682,17 +756,27 @@ public sealed class AudioCaptureForegroundService : Service
             CreateStopIntent(this),
             PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent)!;
 
+        var switchMicPendingIntent = PendingIntent.GetService(
+            this,
+            requestCode: 104,
+            CreateSwitchToMicrophoneIntent(this),
+            PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent)!;
+
         var dragActionLabel = style.IsDragEditMode ? "위치 고정" : "위치 이동";
         var bubbleActionLabel = style.IsMinimizedBubble ? "자막 복원" : "버블 축소";
+        var switchMicAction = new Notification.Action.Builder((Icon?)null, "마이크 전환", switchMicPendingIntent).Build()!;
         var dragAction = new Notification.Action.Builder((Icon?)null, dragActionLabel, toggleDragPendingIntent).Build()!;
         var bubbleAction = new Notification.Action.Builder((Icon?)null, bubbleActionLabel, toggleBubblePendingIntent).Build()!;
         var stopAction = new Notification.Action.Builder((Icon?)null, "자막 중지", stopPendingIntent).Build()!;
 
-        var modeTag = _activeAudioSource == AudioSourceMode.Microphone ? "마이크 통역" : "내부 동영상";
+        var isDrmBlocked = _runtimeHost?.DrmSilenceMonitor.IsDrmSuspected == true;
+        var modeTag = _activeAudioSource == AudioSourceMode.Microphone
+            ? (_isAutoFallbackMicActive ? "스피커 자동 수음" : "마이크 통역")
+            : "내부 동영상";
         string contentText;
-        if (_runtimeHost?.DrmSilenceMonitor.IsDrmSuspected == true)
+        if (isDrmBlocked)
         {
-            contentText = "DRM 무음 감지됨 — 설정에서 '마이크 통역' 모드로 전환해 주세요.";
+            contentText = "비밀모드·동영상앱·DRM 내부 오디오 차단됨 — '마이크 전환'을 탭하세요.";
         }
         else if (style.IsMinimizedBubble)
         {
@@ -707,15 +791,26 @@ public sealed class AudioCaptureForegroundService : Service
             contentText = $"[{modeTag}] 100% 온디바이스 실시간 번역 자막 실행 중";
         }
 
-        return new Notification.Builder(this, NotificationChannelId)
+        var builder = new Notification.Builder(this, NotificationChannelId)
             .SetContentTitle("Galaxy Live Subtitle")!
             .SetContentText(contentText)!
             .SetSmallIcon(Resource.Drawable.ic_subtitle_tile)!
-            .SetOngoing(true)!
-            .AddAction(dragAction)!
-            .AddAction(bubbleAction)!
-            .AddAction(stopAction)!
-            .Build()!;
+            .SetOngoing(true)!;
+
+        if (isDrmBlocked && _activeAudioSource == AudioSourceMode.InternalMedia)
+        {
+            builder.AddAction(switchMicAction);
+            builder.AddAction(dragAction);
+            builder.AddAction(stopAction);
+        }
+        else
+        {
+            builder.AddAction(dragAction);
+            builder.AddAction(bubbleAction);
+            builder.AddAction(stopAction);
+        }
+
+        return builder.Build()!;
     }
 
     private void UpdateForegroundNotification(OverlayStyleSettings style)

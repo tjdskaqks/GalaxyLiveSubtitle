@@ -322,6 +322,10 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             X = _currentSafeZone.OffsetX,
             Y = _currentSafeZone.OffsetY
         };
+        if (OperatingSystem.IsAndroidVersionAtLeast(28))
+        {
+            _layoutParams.LayoutInDisplayCutoutMode = LayoutInDisplayCutoutMode.ShortEdges;
+        }
 
         _touchListener = new OverlayTouchListener(this);
         _rootContainer.SetOnTouchListener(_touchListener);
@@ -353,39 +357,49 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         }
     }
 
-    private void ShowTransientPrivacyCue()
+    public void ShowTransientStatusBanner(string message, long durationMs = 3500)
     {
-        if (_rootContainer is null || _ambientStatusView is null || _styleSettings.IsMinimizedBubble)
+        if (string.IsNullOrWhiteSpace(message))
         {
             return;
         }
 
-        _ambientStatusView.Text = PrivacyCueText;
-        _ambientStatusView.Visibility = ViewStates.Visible;
-        FadeInContainerIfHidden();
-
-        _mainHandler.PostDelayed(() =>
+        RunOnMainThread(() =>
         {
-            if (_disposed || !_isAttached || _ambientStatusView is null || _rootContainer is null)
+            if (_disposed || !_isAttached || _rootContainer is null || _ambientStatusView is null || _styleSettings.IsMinimizedBubble)
             {
                 return;
             }
 
-            if (_ambientStatusView.Text == PrivacyCueText)
+            _ambientStatusView.Text = message;
+            _ambientStatusView.Visibility = ViewStates.Visible;
+            FadeInContainerIfHidden();
+
+            _mainHandler.PostDelayed(() =>
             {
-                _ambientStatusView.Visibility = ViewStates.Gone;
-                var hasSubtitle = !string.IsNullOrWhiteSpace(_primaryTextView?.Text) ||
-                                  !string.IsNullOrWhiteSpace(_previewTextView?.Text);
-                if (!hasSubtitle && !_styleSettings.IsDragEditMode && !_styleSettings.IsMinimizedBubble)
+                if (_disposed || !_isAttached || _ambientStatusView is null || _rootContainer is null)
                 {
-                    _rootContainer.Animate()!
-                        .Alpha(0f)!
-                        .SetDuration(FadeOutAnimationDurationMs)!
-                        .Start();
+                    return;
                 }
-            }
-        }, PrivacyCueDurationMs);
+
+                if (_ambientStatusView.Text == message)
+                {
+                    _ambientStatusView.Visibility = ViewStates.Gone;
+                    var hasSubtitle = !string.IsNullOrWhiteSpace(_primaryTextView?.Text) ||
+                                      !string.IsNullOrWhiteSpace(_previewTextView?.Text);
+                    if (!hasSubtitle && !_styleSettings.IsDragEditMode && !_styleSettings.IsMinimizedBubble)
+                    {
+                        _rootContainer.Animate()!
+                            .Alpha(0f)!
+                            .SetDuration(FadeOutAnimationDurationMs)!
+                            .Start();
+                    }
+                }
+            }, Math.Max(800, durationMs));
+        });
     }
+
+    private void ShowTransientPrivacyCue() => ShowTransientStatusBanner(PrivacyCueText, PrivacyCueDurationMs);
 
     private void UpdateRollUpHistory(SubtitleState state)
     {

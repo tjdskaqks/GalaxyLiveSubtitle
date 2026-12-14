@@ -99,4 +99,54 @@ public sealed class DrmSilenceMonitorTests
         Assert.False(monitor.IsDrmSuspected);
         Assert.Equal(0d, monitor.ConsecutiveSilenceMs);
     }
+
+    [Fact]
+    public void ObserveFrame_WhenSystemMediaIsPaused_DoesNotFalseTriggerDrmSilence()
+    {
+        var monitor = new DrmSilenceMonitor(isSystemMediaPlayingProvider: () => false);
+        var silent10s = new float[SampleRate * 10];
+
+        Assert.False(monitor.ObserveFrame(silent10s, AudioSourceMode.InternalMedia, SampleRate));
+        Assert.False(monitor.IsDrmSuspected);
+        Assert.Equal(0d, monitor.ConsecutiveSilenceMs);
+    }
+
+    [Fact]
+    public void ObserveFrame_WhenSystemMediaIsActiveAndCaptureIsSilent_TriggersInActiveBlockedThreshold()
+    {
+        var monitor = new DrmSilenceMonitor(isSystemMediaPlayingProvider: () => true);
+        var silent1s = new float[SampleRate];
+        var silent800ms = new float[(int)(SampleRate * 0.8)];
+
+        // 2.0s < 2.8s threshold -> not yet triggered
+        Assert.False(monitor.ObserveFrame(silent1s, AudioSourceMode.InternalMedia, SampleRate));
+        Assert.False(monitor.ObserveFrame(silent1s, AudioSourceMode.InternalMedia, SampleRate));
+        Assert.False(monitor.IsDrmSuspected);
+
+        // +0.8s reaches 2.8s DefaultActivePlaybackBlockedThresholdMs -> immediately detects Secret Mode/Video Player block
+        Assert.True(monitor.ObserveFrame(silent800ms, AudioSourceMode.InternalMedia, SampleRate));
+        Assert.True(monitor.IsDrmSuspected);
+    }
+
+    [Fact]
+    public void ObserveFrame_WhenSystemMediaPausesMidway_ResetsAccumulatedSilence()
+    {
+        var isPlaying = true;
+        var monitor = new DrmSilenceMonitor(isSystemMediaPlayingProvider: () => isPlaying);
+        var silent2s = new float[SampleRate * 2];
+        var silent1s = new float[SampleRate];
+
+        Assert.False(monitor.ObserveFrame(silent2s, AudioSourceMode.InternalMedia, SampleRate));
+        Assert.Equal(2_000d, monitor.ConsecutiveSilenceMs);
+
+        // User pauses video -> accumulated silence must reset to zero
+        isPlaying = false;
+        Assert.False(monitor.ObserveFrame(silent1s, AudioSourceMode.InternalMedia, SampleRate));
+        Assert.Equal(0d, monitor.ConsecutiveSilenceMs);
+
+        // Resuming for 2.0s again still stays below 2.8s threshold
+        isPlaying = true;
+        Assert.False(monitor.ObserveFrame(silent2s, AudioSourceMode.InternalMedia, SampleRate));
+        Assert.False(monitor.IsDrmSuspected);
+    }
 }

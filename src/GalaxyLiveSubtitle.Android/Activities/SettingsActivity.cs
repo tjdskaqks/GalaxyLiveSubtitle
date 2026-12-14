@@ -95,6 +95,7 @@ public sealed class SettingsActivity : Activity
     private Action<int> _setAudioSourceSelection = null!;
     private Action<int> _setLanguageHintSelection = null!;
     private Action<int> _setPresetSelection = null!;
+    private Switch _autoFallbackSwitch = null!;
 
     // Tab 1: Style & Live WYSIWYG Preview
     private LinearLayout _previewSubtitleBox = null!;
@@ -335,9 +336,16 @@ public sealed class SettingsActivity : Activity
         _setPresetSelection = setPreset;
         controlsCard.AddView(presetGroup);
 
+        _autoFallbackSwitch = AndroidUiFactory.CreateToggleSwitch(
+            this,
+            "비밀모드·삼성 비디오·DRM 자동 마이크 전환",
+            isChecked => _host.UpdateRuntimePreferences(p => p with { AutoFallbackToMicrophone = isChecked }),
+            () => _suppressUiEvents);
+        controlsCard.AddView(_autoFallbackSwitch);
+
         controlsCard.AddView(AndroidUiFactory.CreateTextView(
             this,
-            "팁: 갤럭시 상단 빠른 설정창(퀵 타일)에 '실시간 번역 자막'을 추가하면 어느 앱에서든 원탭으로 켜고 끌 수 있습니다.",
+            "비밀모드나 삼성 동영상 앱이 OS 정책으로 내부 오디오를 차단하면 3초 내 감지해 기기 스피커 재생음을 마이크로 자동 수음합니다. (오디오 권한 허용·스피커 재생 시)\n팁: 갤럭시 빠른 설정창(퀵 타일)에 '실시간 번역 자막'을 추가하면 어느 앱에서든 원탭 실행할 수 있습니다.",
             12f,
             AndroidUiFactory.TextMuted));
 
@@ -753,7 +761,7 @@ public sealed class SettingsActivity : Activity
 
         var titleCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
         titleCol.AddView(AndroidUiFactory.CreateTextView(this, "Galaxy Live Subtitle", 19.5f, Color.White, bold: true));
-        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "100% 온디바이스 실시간 번역 자막 · v1.4.1", 12f, AndroidUiFactory.TextSecondary));
+        titleCol.AddView(AndroidUiFactory.CreateTextView(this, "100% 온디바이스 실시간 번역 자막 · v1.4.2", 12f, AndroidUiFactory.TextSecondary));
         contentRow.AddView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
         {
             RightMargin = AndroidUiFactory.DpToPx(this, 8)
@@ -970,7 +978,7 @@ public sealed class SettingsActivity : Activity
 
         banner.AddView(AndroidUiFactory.CreateTextView(
             this,
-            "DRM 보호 콘텐츠 무음이 감지되었습니다 (8초 이상 디지털 무음). 넷플릭스 등 DRM 앱은 '마이크 통역' 모드로 전환하면 바로 자막을 볼 수 있습니다.",
+            "비밀모드·삼성 동영상 앱·DRM 보호 콘텐츠의 내부 오디오 차단이 감지되었습니다. 스피커 재생 중 '마이크 통역' 모드로 전환하면 바로 자막을 볼 수 있습니다.",
             12.5f,
             Color.Rgb(254, 243, 199)));
 
@@ -1000,6 +1008,7 @@ public sealed class SettingsActivity : Activity
             _setAudioSourceSelection((int)runtime.AudioSource);
             _setLanguageHintSelection((int)runtime.LanguageHint);
             _setPresetSelection((int)runtime.Preset);
+            _autoFallbackSwitch.Checked = runtime.AutoFallbackToMicrophone;
 
             SyncStyleControlValues(style);
 
@@ -1828,6 +1837,7 @@ public sealed class SettingsActivity : Activity
                 _setAudioSourceSelection((int)updated.AudioSource);
                 _setLanguageHintSelection((int)updated.LanguageHint);
                 _setPresetSelection((int)updated.Preset);
+                _autoFallbackSwitch.Checked = updated.AutoFallbackToMicrophone;
                 _soundEventSwitch.Checked = updated.ShowSoundEventLabels;
                 _profanitySwitch.Checked = updated.MaskProfanity;
             }

@@ -14,14 +14,14 @@
 ![.NET 11 / C# 14](https://img.shields.io/badge/.NET_11_%2F_C%23_14-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 ![Android ARM64](https://img.shields.io/badge/Android_ARM64-Galaxy_Flagship-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![100% On-Device](https://img.shields.io/badge/Inference-100%25_On--Device-0A7E8C?style=flat-square)
-![262 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-262%2F262_Passing-2EA043?style=flat-square)
-![GitHub Release v1.4.1](https://img.shields.io/badge/Release-v1.4.1-1F6FEB?style=flat-square&logo=github)
+![265 xUnit Tests Passing](https://img.shields.io/badge/xUnit_Tests-265%2F265_Passing-2EA043?style=flat-square)
+![GitHub Release v1.4.2](https://img.shields.io/badge/Release-v1.4.2-1F6FEB?style=flat-square&logo=github)
 
 ---
 
 ## 핵심 특징 & 경쟁 앱 대비 강점
 
-| 영역 | GalaxyLiveSubtitle v1.4.1 | 일반 클라우드/번역 자막 앱 |
+| 영역 | GalaxyLiveSubtitle v1.4.2 | 일반 클라우드/번역 자막 앱 |
 | --- | --- | --- |
 | **학술 논문·One UI 기반 모바일 UX** | **CHI '14·Hoober 엄지 도달 존** 기반 **Samsung One UI 4탭 + 하단 고정 동적 CTA 도크**, OLED True Black(`#000000`) Focus Block 카드, **WYSIWYG 라이브 자막 프리뷰**, **시나리오별 추천 3종 원터치 설치**, `≥48dp` 터치 타깃 & 시맨틱 햅틱 | 끝없는 단일 설정 스크롤, 원시 ML 용어 나열, 회색 비활성 버튼 벽 |
 | **자막 HCI & 숏폼 Safe-Zone 오버레이** | **Romero-Ortells (2026) 번역 한국어 상단 계층**, **WCAG 2.2 AAA 스크림/진짜 외곽선 4종 테마**, **9:16 릴스·쇼츠 Safe-Zone(하단 24% · 우측 레일 회피)**, **BBC §21.5 스트리밍 좌측 정렬 안티지터** & **CHI '23 140ms 페이드 스무딩** | 릴스 좋아요/댓글 버튼과 자막 겹침, 토큰 추가마다 좌우 흔들림, 가독성 저하 |
@@ -29,7 +29,7 @@
 | **한국어 릴스/BGM 특화 STT·VAD** | **Whisper Large-v3 Turbo INT8** 기본 탑재 + **320ms Pre-Roll 링버퍼**·**250ms 분할 오버랩**·이중 무음 지연 제거로 빠른 구어체·강한 배경음악에서도 앞음절 잘림 없는 자막 인식 | 일반 VAD 절단으로 첫 음절 누락, BGM 환경에서 한국어 인식률 급락 |
 | **플러그인 모델 매니저 & Hot-Swap** | 앱 재배포 없이 ≤2GB 최신 모델 14종(`Kanana-2-o-1.3b` 포함) 다운로드, **Samsung Knox 보안 폴더 SAF 로컬 임포트**, **중지 시 활성 모델 즉시 언로드·삭제**, 메모리 안전 **무중단 Hot-Swap**(`Pause → Dispose → Load → Resume`) | 단일 고정 모델 또는 앱 재설치·재시작 필요 |
 | **실시간 대본 히스토리 & 내보내기** | 세션 발화 타임라인 자동 누적(`SubtitleHistoryStore`) 및 원터치 **`.srt` / `.txt` 내보내기**(`SubtitleTranscriptExporter`) | 휘발성 자막만 표시, 자막 파일 추출 미지원 |
-| **듀얼 오디오 소스 & DRM 보호 감지** | 내부 미디어(`AudioPlaybackCapture`) + **마이크 실시간 통역/강의** 모드 전환, DRM 차단 무음 지속 시 자동 안내(`DrmSilenceMonitor`) | 단일 소스 제한, DRM 무음 시 원인 파악 불가 |
+| **듀얼 오디오 소스 & 비밀모드·DRM 자동 폴백** | Android 14+ 전체화면 `MediaProjectionConfig`로 브라우저→삼성 동영상 앱 전환 유지 + `AudioManager.IsMusicActive` 2.8초 보호 오디오 감지 시 **스피커 마이크(`AudioSource.Mic`) 무중단 자동 전환** | 단일 앱 잠금으로 플레이어 전환 시 끊김, 비밀모드·DRM 무음 시 원인 파악 불가 |
 | **언어 제어 & 다중 표시 모드** | 원본 언어 고정(`Auto`/`En`/`Ja`/`Zh`/`Ko`), 한국어 감지 시 MT 자동 우회(Bypass), **이중(원문+번역) / 번역만 / 원문만** 3모드 | 단순 번역 텍스트 고정 출력, 불필요한 재번역 발생 |
 | **후처리 필터 & 커스텀 용어집** | 사용자 **커스텀 용어집**(`SubtitleGlossary`) 치환 + STT 환각 억제·사운드 이벤트 라벨(`[웃음]` 등)·비속어 마스킹(`SubtitleTextFilter`) | 고유명사 오역·무음 환각 텍스트 그대로 노출 |
 | **성능 프리셋 & 배터리 보호** | **3단 성능 프리셋**(`UltraFast` / `Balanced` / `HighQuality`) 실시간 전환 + **화면 꺼짐 자동 일시정지** | 단일 추론 파라미터, 백그라운드 발열·배터리 소모 |
@@ -120,7 +120,7 @@ flowchart LR
 ## 설치 및 사용 가이드 (Samsung Galaxy)
 
 ### 1. APK 설치
-1. [GitHub Releases (`v1.4.1`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.4.1)에서 `GalaxyLiveSubtitle-v1.4.1-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
+1. [GitHub Releases (`v1.4.2`)](https://github.com/tjdskaqks/GalaxyLiveSubtitle/releases/tag/v1.4.2)에서 `GalaxyLiveSubtitle-v1.4.2-android-arm64.apk`를 내려받아 설치합니다 (Android 10 / API 29 이상 ARM64 기기).
 2. 필요 시 `SHA256SUMS.txt`로 APK 무결성을 확인합니다.
 
 ### 2. 필수 권한 허용
@@ -153,7 +153,7 @@ cd GalaxyLiveSubtitle
 # 2. .NET 11 / JDK 21 / Android SDK 환경 변수 주입 (PowerShell 5.1+)
 . .\scripts\use-env.ps1
 
-# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (262개 테스트)
+# 3. 전체 xUnit 단위·통합·벤치마크 테스트 실행 (265개 테스트)
 dotnet test tests/GalaxyLiveSubtitle.Tests/GalaxyLiveSubtitle.Tests.csproj --nologo
 
 # 4. Release 솔루션 빌드 + 서명된 Android ARM64 APK / AAB 패키징
@@ -195,7 +195,7 @@ GalaxyLiveSubtitle/
 │       ├── Runtime/                             # SubtitleRuntimeHost (화면 꺼짐 자동 일시정지 & 라이프사이클)
 │       └── Services/                            # AudioCaptureForegroundService, SubtitleTileService (퀵 타일)
 └── tests/
-    └── GalaxyLiveSubtitle.Tests/                # 262개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
+    └── GalaxyLiveSubtitle.Tests/                # 265개 xUnit 테스트 (단위 · 통합 · 성능 벤치마크)
 ```
 
 ### 참고 문서

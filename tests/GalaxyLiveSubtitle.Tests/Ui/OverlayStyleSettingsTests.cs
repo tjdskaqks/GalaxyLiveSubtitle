@@ -125,5 +125,6 @@ public sealed class OverlayStyleSettingsTests
         Assert.True(prefs.ShowSoundEventLabels);
         Assert.False(prefs.MaskProfanity);
         Assert.Equal(string.Empty, prefs.GlossaryText);
+        Assert.True(prefs.AutoFallbackToMicrophone);
     }
 }

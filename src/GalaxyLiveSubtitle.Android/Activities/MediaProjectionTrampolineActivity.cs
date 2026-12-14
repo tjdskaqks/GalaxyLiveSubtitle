@@ -43,7 +43,11 @@ public sealed class MediaProjectionTrampolineActivity : Activity
             return;
         }
 
-        var captureIntent = projectionManager.CreateScreenCaptureIntent();
+        // On Android 14+ (API 34+), default to capturing the entire display rather than locking to a single app,
+        // so switching from Samsung Internet web player to Samsung Video Player / PiP never drops audio capture.
+        var captureIntent = OperatingSystem.IsAndroidVersionAtLeast(34)
+            ? projectionManager.CreateScreenCaptureIntent(MediaProjectionConfig.CreateConfigForDefaultDisplay())
+            : projectionManager.CreateScreenCaptureIntent();
 #pragma warning disable CA1422
         StartActivityForResult(captureIntent, RequestCodeMediaProjection);
 #pragma warning restore CA1422
