@@ -24,15 +24,15 @@ namespace GalaxyLiveSubtitle.Android.Overlay;
 /// </summary>
 public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
 {
-    private const long FadeInAnimationDurationMs = 140;
-    private const long FadeOutAnimationDurationMs = 320;
+    private const long FadeInAnimationDurationMs = AndroidUiFactory.DurationFadeInMs;
+    private const long FadeOutAnimationDurationMs = AndroidUiFactory.DurationFadeOutMs;
     private const long PrivacyCueDurationMs = 2500;
     private const float StreamingInterimAlpha = 0.86f;
     private const int MaxRollUpLines = 4;
     private const long DoubleTapTimeoutMs = 300;
     private const string DragPreviewPlaceholder = "실시간 번역 자막 미리보기";
-    private const string PrivacyCueText = "● 기기 내 처리 중 · 외부 전송 없음";
-    private const string TranslatingCueText = "● 번역 중…";
+    private const string PrivacyCueText = "기기 내 처리 중 · 외부 전송 없음";
+    private const string TranslatingCueText = "번역 중…";
 
     private const WindowManagerFlags PassiveOverlayFlags =
         WindowManagerFlags.NotFocusable |
@@ -283,21 +283,23 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
             _context,
             PrivacyCueText,
             10.5f,
-            Color.Rgb(125, 211, 252),
+            AndroidUiFactory.AccentCyan,
             bold: true);
         _ambientStatusView.Gravity = GravityFlags.Center;
         _ambientStatusView.Visibility = ViewStates.Gone;
         _ambientStatusView.SetPadding(0, 0, 0, AndroidUiFactory.DpToPx(_context, 2));
+        AndroidUiFactory.ApplyLeadingIcon(_context, _ambientStatusView, Resource.Drawable.ic_lucide_shield_check, 13, AndroidUiFactory.AccentCyan, paddingDp: 5);
 
         _bubbleLabelView = AndroidUiFactory.CreateTextView(
             _context,
             "자막",
             13.5f,
-            Color.Rgb(224, 242, 254),
+            AndroidUiFactory.TextPrimary,
             bold: true);
         _bubbleLabelView.Gravity = GravityFlags.Center;
         _bubbleLabelView.SetMinimumHeight(AndroidUiFactory.DpToPx(_context, 36));
         _bubbleLabelView.Visibility = ViewStates.Gone;
+        AndroidUiFactory.ApplyLeadingIcon(_context, _bubbleLabelView, Resource.Drawable.ic_lucide_captions, 16, AndroidUiFactory.TextPrimary, paddingDp: 6);
 
         _previewTextView = new OutlinedSubtitleTextView(_context)
         {
@@ -384,6 +386,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
                 return;
             }
 
+            AndroidUiFactory.ApplyLeadingIcon(_context, _ambientStatusView, Resource.Drawable.ic_lucide_shield_check, 13, AndroidUiFactory.AccentCyan, paddingDp: 5);
             _ambientStatusView.Text = message;
             _ambientStatusView.Visibility = ViewStates.Visible;
             FadeInContainerIfHidden();
@@ -402,10 +405,7 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
                                       !string.IsNullOrWhiteSpace(_previewTextView?.Text);
                     if (!hasSubtitle && !_styleSettings.IsDragEditMode && !_styleSettings.IsMinimizedBubble)
                     {
-                        _rootContainer.Animate()!
-                            .Alpha(0f)!
-                            .SetDuration(FadeOutAnimationDurationMs)!
-                            .Start();
+                        FadeOutContainer();
                     }
                 }
             }, Math.Max(800, durationMs));
@@ -465,14 +465,12 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
                 _ambientStatusView.Visibility = ViewStates.Gone;
                 if (!_styleSettings.IsDragEditMode)
                 {
-                    _rootContainer.Animate()!
-                        .Alpha(0f)!
-                        .SetDuration(FadeOutAnimationDurationMs)!
-                        .Start();
+                    FadeOutContainer();
                 }
                 break;
 
             case SubtitleStage.PreviewOriginal:
+                AndroidUiFactory.ApplyLeadingIcon(_context, _ambientStatusView, Resource.Drawable.ic_lucide_sparkles, 13, AndroidUiFactory.AccentCyan, paddingDp: 5);
                 if (!showPreviewLine)
                 {
                     _previewTextView.Text = string.Empty;
@@ -524,8 +522,25 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
                 _primaryTextView.Gravity = (isStreaming || _styleSettings.IsRollUpMode)
                     ? GravityFlags.Start | GravityFlags.CenterVertical
                     : GravityFlags.Center;
-                // Minimal interim vs finalized cue without distracting per-word markup (Berke ASSETS '17).
-                _primaryTextView.Alpha = isStreaming ? StreamingInterimAlpha : 1.0f;
+                // Minimal interim vs finalized cue (Berke ASSETS '17) + Emil Frequency Rule:
+                // zero animation on per-token updates, smooth 140ms ease-out settle only when finalized.
+                _primaryTextView.Animate()?.Cancel();
+                if (isStreaming)
+                {
+                    _primaryTextView.Alpha = StreamingInterimAlpha;
+                }
+                else if (_primaryTextView.Alpha < 0.99f && !AndroidUiFactory.IsReducedMotionEnabled(_context))
+                {
+                    _primaryTextView.Animate()!
+                        .Alpha(1.0f)!
+                        .SetDuration(FadeInAnimationDurationMs)!
+                        .SetInterpolator(AndroidUiFactory.CreateEaseOutInterpolator())!
+                        .Start();
+                }
+                else
+                {
+                    _primaryTextView.Alpha = 1.0f;
+                }
                 _primaryTextView.Text = primaryText;
                 _primaryTextView.Visibility = string.IsNullOrWhiteSpace(primaryText)
                     ? ViewStates.Gone
@@ -542,20 +557,66 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         }
 
         _rootContainer.Animate()?.Cancel();
-        if (_rootContainer.Visibility != ViewStates.Visible || _rootContainer.Alpha < 0.2f)
-        {
-            _rootContainer.Alpha = 0f;
-            _rootContainer.Visibility = ViewStates.Visible;
-            _rootContainer.Animate()!
-                .Alpha(1f)!
-                .SetDuration(FadeInAnimationDurationMs)!
-                .Start();
-        }
-        else
+        if (AndroidUiFactory.IsReducedMotionEnabled(_context))
         {
             _rootContainer.Alpha = 1f;
+            _rootContainer.ScaleX = 1f;
+            _rootContainer.ScaleY = 1f;
+            _rootContainer.TranslationY = 0f;
+            _rootContainer.Visibility = ViewStates.Visible;
+            return;
+        }
+
+        if (_rootContainer.Visibility != ViewStates.Visible)
+        {
+            _rootContainer.Alpha = 0f;
+            _rootContainer.ScaleX = AndroidUiFactory.DefaultPressScale;
+            _rootContainer.ScaleY = AndroidUiFactory.DefaultPressScale;
+            _rootContainer.TranslationY = AndroidUiFactory.DpToPx(_context, 4);
             _rootContainer.Visibility = ViewStates.Visible;
         }
+
+        // Interruptible retarget: smoothly animate from current Alpha/Scale/TranslationY to resting state.
+        if (_rootContainer.Alpha < 0.99f || _rootContainer.ScaleX < 0.999f || MathF.Abs(_rootContainer.TranslationY) > 0.5f)
+        {
+            _rootContainer.Animate()!
+                .Alpha(1f)!
+                .ScaleX(1f)!
+                .ScaleY(1f)!
+                .TranslationY(0f)!
+                .SetDuration(FadeInAnimationDurationMs)!
+                .SetInterpolator(AndroidUiFactory.CreateEaseOutInterpolator())!
+                .Start();
+        }
+    }
+
+    private void FadeOutContainer()
+    {
+        if (_rootContainer is null)
+        {
+            return;
+        }
+
+        _rootContainer.Animate()?.Cancel();
+        if (AndroidUiFactory.IsReducedMotionEnabled(_context))
+        {
+            _rootContainer.Alpha = 0f;
+            _rootContainer.Visibility = ViewStates.Gone;
+            return;
+        }
+
+        _rootContainer.Animate()!
+            .Alpha(0f)!
+            .SetDuration(FadeOutAnimationDurationMs)!
+            .SetInterpolator(AndroidUiFactory.CreateEaseOutInterpolator())!
+            .WithEndAction(new Java.Lang.Runnable(() =>
+            {
+                if (_rootContainer is not null && _rootContainer.Alpha <= 0.02f && !_styleSettings.IsDragEditMode && !_styleSettings.IsMinimizedBubble)
+                {
+                    _rootContainer.Visibility = ViewStates.Gone;
+                }
+            }))!
+            .Start();
     }
 
     private string BuildPrimaryDisplayText(SubtitleState state)
@@ -693,7 +754,14 @@ public sealed class OverlayWindowManager : ISubtitleDisplaySink, IDisposable
         }
         else
         {
-            _backgroundDrawable.SetStroke(0, Color.Transparent);
+            if (!theme.UsesOutline && theme.EffectiveAlphaPercent > 0)
+            {
+                _backgroundDrawable.SetStroke(Math.Max(1, AndroidUiFactory.DpToPx(_context, 1)), AndroidUiFactory.BorderHairline);
+            }
+            else
+            {
+                _backgroundDrawable.SetStroke(0, Color.Transparent);
+            }
             _dragHintView.Visibility = ViewStates.Gone;
 
             var hasSubtitle = !string.IsNullOrWhiteSpace(_previewTextView?.Text) ||

@@ -1,11 +1,15 @@
+using Android.Animation;
 using Android.Content;
+using Android.Content.Res;
 using Android.Graphics;
 using Android.Graphics.Drawables;
 using Android.Provider;
 using Android.Runtime;
 using Android.Util;
 using Android.Views;
+using Android.Views.Animations;
 using Android.Widget;
+using Orientation = Android.Widget.Orientation;
 
 namespace GalaxyLiveSubtitle.Android.Platform;
 
@@ -96,21 +100,74 @@ public sealed class OutlinedSubtitleTextView : TextView
 /// </summary>
 public static class AndroidUiFactory
 {
-    // Samsung One UI OLED-friendly tonal hierarchy (True Black canvas + elevated Focus Block cards, no heavy shadows)
+    // Samsung One UI OLED-friendly 3-tier semantic tokens (True Black canvas + tonal elevation + translucent specular hairlines)
     public static readonly Color CanvasOledBlack = Color.Rgb(0, 0, 0);
+    public static readonly Color ChromeBar = Color.Rgb(8, 11, 18);
+    public static readonly Color DockSurface = Color.Rgb(12, 16, 24);
     public static readonly Color CardSurface = Color.Rgb(20, 25, 35);
     public static readonly Color CardStroke = Color.Rgb(36, 46, 64);
     public static readonly Color SubSurface = Color.Rgb(28, 36, 50);
-    public static readonly Color DockSurface = Color.Rgb(12, 16, 24);
+    public static readonly Color BorderHairline = Color.Argb(28, 255, 255, 255);
+    public static readonly Color BorderStrong = Color.Argb(52, 255, 255, 255);
     public static readonly Color AccentCyan = Color.Rgb(56, 189, 248);
     public static readonly Color AccentBlue = Color.Rgb(2, 132, 199);
     public static readonly Color AccentSelectedBg = Color.Rgb(14, 74, 110);
     public static readonly Color TextPrimary = Color.White;
     public static readonly Color TextSecondary = Color.Rgb(203, 213, 225);
     public static readonly Color TextMuted = Color.Rgb(148, 163, 184);
+    public static readonly Color InfoBg = Color.Rgb(30, 58, 138);
+    public static readonly Color InfoFg = Color.Rgb(191, 219, 254);
     public static readonly Color SuccessBg = Color.Rgb(6, 95, 70);
     public static readonly Color SuccessFg = Color.Rgb(167, 243, 208);
+    public static readonly Color SuccessSolid = Color.Rgb(5, 150, 105);
+    public static readonly Color WarnBg = Color.Rgb(69, 26, 3);
+    public static readonly Color WarnFg = Color.Rgb(254, 243, 199);
+    public static readonly Color WarnBorder = Color.Rgb(251, 191, 36);
+    public static readonly Color WarnSolid = Color.Rgb(217, 119, 6);
     public static readonly Color DangerRed = Color.Rgb(220, 38, 38);
+    public static readonly Color NeutralBg = Color.Rgb(51, 65, 85);
+    public static readonly Color NeutralFg = Color.Rgb(226, 232, 240);
+    public static readonly Color RippleLight = Color.Argb(48, 255, 255, 255);
+
+    // Emil Kowalski motion physics & <300ms UI duration budget (DESIGN.md)
+    public const long DurationPressMs = 110;
+    public const long DurationFadeInMs = 140;
+    public const long DurationFadeOutMs = 200;
+    public const long DurationTabMs = 180;
+    public const long DurationStateMs = 160;
+    public const float DefaultPressScale = 0.97f;
+
+    public static ITimeInterpolator CreateEaseOutInterpolator()
+        => new PathInterpolator(0.23f, 1f, 0.32f, 1f);
+
+    public static ITimeInterpolator CreateSheetInterpolator()
+        => new PathInterpolator(0.32f, 0.72f, 0f, 1f);
+
+    public static bool IsReducedMotionEnabled(Context? context)
+    {
+        try
+        {
+            if (!ValueAnimator.AreAnimatorsEnabled())
+            {
+                return true;
+            }
+
+            if (context?.ContentResolver is { } resolver)
+            {
+                var scale = Settings.Global.GetFloat(resolver, Settings.Global.AnimatorDurationScale, 1f);
+                if (scale <= 0f)
+                {
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // Safe fallback when system animator settings are unavailable.
+        }
+
+        return false;
+    }
 
     public static int DpToPx(Context context, float dp)
     {
@@ -178,10 +235,86 @@ public static class AndroidUiFactory
         return drawable;
     }
 
+    public static Drawable CreateRippleRoundedBackground(
+        Color fillColor,
+        int radiusPx,
+        Color? strokeColor = null,
+        int strokeWidthPx = 0)
+    {
+        var content = CreateRoundedBackground(fillColor, radiusPx, strokeColor, strokeWidthPx);
+        var mask = CreateRoundedBackground(Color.White, radiusPx);
+        return new RippleDrawable(ColorStateList.ValueOf(RippleLight), content, mask);
+    }
+
+    public static void AttachPressScaleFeedback(View view, float pressedScale = DefaultPressScale)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        view.SetOnTouchListener(new PressScaleTouchListener(pressedScale));
+    }
+
+    public static Drawable? CreateTintedIconDrawable(Context context, int drawableResId, int sizeDp, Color tintColor)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var drawable = context.GetDrawable(drawableResId)?.Mutate();
+        if (drawable is null)
+        {
+            return null;
+        }
+
+        var sizePx = DpToPx(context, sizeDp);
+        drawable.SetBounds(0, 0, sizePx, sizePx);
+        drawable.SetTint(tintColor);
+        return drawable;
+    }
+
+    public static void ApplyLeadingIcon(
+        Context context,
+        TextView textView,
+        int drawableResId,
+        int sizeDp,
+        Color tintColor,
+        int paddingDp = 6)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(textView);
+        var icon = CreateTintedIconDrawable(context, drawableResId, sizeDp, tintColor);
+        textView.SetCompoundDrawablesRelative(icon, null, null, null);
+        textView.CompoundDrawablePadding = DpToPx(context, paddingDp);
+    }
+
+    public static void StyleSeekBar(Context context, SeekBar seekBar)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(seekBar);
+        seekBar.ProgressTintList = ColorStateList.ValueOf(AccentCyan);
+        seekBar.ProgressBackgroundTintList = ColorStateList.ValueOf(NeutralBg);
+        seekBar.ThumbTintList = ColorStateList.ValueOf(TextPrimary);
+    }
+
+    public static void StyleProgressBar(Context context, ProgressBar progressBar)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(progressBar);
+        progressBar.ProgressTintList = ColorStateList.ValueOf(AccentCyan);
+        progressBar.ProgressBackgroundTintList = ColorStateList.ValueOf(NeutralBg);
+    }
+
+    public static StateListDrawable CreateFocusedInputBackground(Context context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var radius = DpToPx(context, 12);
+        var focused = CreateRoundedBackground(SubSurface, radius, AccentCyan, Math.Max(1, DpToPx(context, 1.5f)));
+        var normal = CreateRoundedBackground(SubSurface, radius, BorderStrong, Math.Max(1, DpToPx(context, 1)));
+        var states = new StateListDrawable();
+        states.AddState([global::Android.Resource.Attribute.StateFocused], focused);
+        states.AddState([], normal);
+        return states;
+    }
+
     /// <summary>
-    /// Samsung One UI Focus Block card: 24dp rounded corners with subtle tonal border on OLED black canvas.
+    /// Samsung One UI Focus Block card: 24dp rounded corners with subtle translucent specular hairline on OLED black canvas.
     /// </summary>
-    public static LinearLayout CreateSectionCard(Context context, int topMarginDp = 14)
+    public static LinearLayout CreateSectionCard(Context context, int topMarginDp = 12)
     {
         var card = new LinearLayout(context)
         {
@@ -189,8 +322,8 @@ public static class AndroidUiFactory
             Background = CreateRoundedBackground(
                 CardSurface,
                 DpToPx(context, 24),
-                CardStroke,
-                DpToPx(context, 1))
+                BorderHairline,
+                Math.Max(1, DpToPx(context, 1)))
         };
         var pad = DpToPx(context, 16);
         card.SetPadding(pad, pad, pad, pad);
@@ -211,7 +344,9 @@ public static class AndroidUiFactory
         string text,
         float sizeSp,
         Color color,
-        bool bold = false)
+        bool bold = false,
+        bool tabularNums = false,
+        float lineSpacingMultiplier = 0f)
     {
         var tv = new TextView(context) { Text = text };
         tv.SetTextSize(ComplexUnitType.Sp, sizeSp);
@@ -219,6 +354,16 @@ public static class AndroidUiFactory
         if (bold)
         {
             tv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+        }
+
+        if (tabularNums)
+        {
+            tv.FontFeatureSettings = "tnum";
+        }
+
+        if (lineSpacingMultiplier > 0f)
+        {
+            tv.SetLineSpacing(0f, lineSpacingMultiplier);
         }
 
         return tv;
@@ -252,11 +397,12 @@ public static class AndroidUiFactory
             DpToPx(context, compact ? 12 : 14),
             DpToPx(context, 10));
         SetButtonColor(context, btn, backgroundColor);
+        AttachPressScaleFeedback(btn);
         return btn;
     }
 
     public static void SetButtonColor(Context context, Button button, Color backgroundColor)
-        => button.Background = CreateRoundedBackground(backgroundColor, DpToPx(context, 14));
+        => button.Background = CreateRippleRoundedBackground(backgroundColor, DpToPx(context, 12));
 
     public static void ApplyButtonEnabledState(Button button, bool enabled)
     {
@@ -405,7 +551,7 @@ public static class AndroidUiFactory
         var strip = new LinearLayout(context)
         {
             Orientation = Orientation.Horizontal,
-            Background = CreateRoundedBackground(SubSurface, DpToPx(context, 16), CardStroke, DpToPx(context, 1))
+            Background = CreateRoundedBackground(SubSurface, DpToPx(context, 16), BorderHairline, Math.Max(1, DpToPx(context, 1)))
         };
         var stripPad = DpToPx(context, 4);
         strip.SetPadding(stripPad, stripPad, stripPad, stripPad);
@@ -420,8 +566,8 @@ public static class AndroidUiFactory
             {
                 var isSelected = i == selectedIdx;
                 buttons[i].Background = isSelected
-                    ? CreateRoundedBackground(AccentBlue, DpToPx(context, 12))
-                    : CreateRoundedBackground(Color.Transparent, DpToPx(context, 12));
+                    ? CreateRippleRoundedBackground(AccentBlue, DpToPx(context, 12))
+                    : CreateRippleRoundedBackground(Color.Transparent, DpToPx(context, 12));
                 buttons[i].SetTextColor(isSelected ? Color.White : TextSecondary);
                 buttons[i].SetTypeface(Typeface.DefaultBold, isSelected ? TypefaceStyle.Bold : TypefaceStyle.Normal);
             }
@@ -435,6 +581,7 @@ public static class AndroidUiFactory
             segment.SetMinimumHeight(DpToPx(context, 48));
             segment.SetPadding(DpToPx(context, 8), DpToPx(context, 8), DpToPx(context, 8), DpToPx(context, 8));
             segment.Clickable = true;
+            AttachPressScaleFeedback(segment);
             segment.Click += (_, _) =>
             {
                 if (isSuppressed() || capturedIndex == currentIndex)
@@ -494,8 +641,8 @@ public static class AndroidUiFactory
             {
                 var isSelected = i == selectedIdx;
                 chips[i].Background = isSelected
-                    ? CreateRoundedBackground(AccentSelectedBg, DpToPx(context, 999), AccentCyan, DpToPx(context, 1.5f))
-                    : CreateRoundedBackground(SubSurface, DpToPx(context, 999), CardStroke, DpToPx(context, 1));
+                    ? CreateRippleRoundedBackground(AccentSelectedBg, DpToPx(context, 999), AccentCyan, DpToPx(context, 1.5f))
+                    : CreateRippleRoundedBackground(SubSurface, DpToPx(context, 999), BorderHairline, Math.Max(1, DpToPx(context, 1)));
                 chips[i].SetTextColor(isSelected ? Color.White : TextSecondary);
                 chips[i].SetTypeface(Typeface.DefaultBold, isSelected ? TypefaceStyle.Bold : TypefaceStyle.Normal);
             }
@@ -509,6 +656,7 @@ public static class AndroidUiFactory
             chip.SetMinimumHeight(DpToPx(context, 48));
             chip.SetPadding(DpToPx(context, 14), DpToPx(context, 8), DpToPx(context, 14), DpToPx(context, 8));
             chip.Clickable = true;
+            AttachPressScaleFeedback(chip);
             chip.Click += (_, _) =>
             {
                 if (isSuppressed() || captured == currentIndex)
@@ -536,5 +684,63 @@ public static class AndroidUiFactory
             ViewGroup.LayoutParams.WrapContent));
 
         return (wrapper, idx => ApplySelection(idx < 0 ? -1 : Math.Clamp(idx, 0, Math.Max(0, chips.Length - 1))));
+    }
+
+    private sealed class PressScaleTouchListener : Java.Lang.Object, View.IOnTouchListener
+    {
+        private readonly float _pressedScale;
+
+        public PressScaleTouchListener(float pressedScale)
+            : base()
+        {
+            _pressedScale = Math.Clamp(pressedScale, 0.90f, 0.99f);
+        }
+
+        public PressScaleTouchListener()
+            : base()
+        {
+            _pressedScale = DefaultPressScale;
+        }
+
+        public PressScaleTouchListener(IntPtr javaReference, JniHandleOwnership transfer)
+            : base(javaReference, transfer)
+        {
+            _pressedScale = DefaultPressScale;
+        }
+
+        public bool OnTouch(View? v, MotionEvent? e)
+        {
+            if (v is null || e is null || !v.Enabled || IsReducedMotionEnabled(v.Context))
+            {
+                return false;
+            }
+
+            switch (e.ActionMasked)
+            {
+                case MotionEventActions.Down:
+                    v.Animate()?.Cancel();
+                    v.Animate()?
+                        .ScaleX(_pressedScale)?
+                        .ScaleY(_pressedScale)?
+                        .SetDuration(DurationPressMs)?
+                        .SetInterpolator(CreateEaseOutInterpolator())?
+                        .Start();
+                    break;
+
+                case MotionEventActions.Up:
+                case MotionEventActions.Cancel:
+                    v.Animate()?.Cancel();
+                    v.Animate()?
+                        .ScaleX(1f)?
+                        .ScaleY(1f)?
+                        .SetDuration(DurationPressMs)?
+                        .SetInterpolator(CreateEaseOutInterpolator())?
+                        .Start();
+                    break;
+            }
+
+            // Never consume touch events so Click handlers and RippleDrawable run uninterrupted.
+            return false;
+        }
     }
 }

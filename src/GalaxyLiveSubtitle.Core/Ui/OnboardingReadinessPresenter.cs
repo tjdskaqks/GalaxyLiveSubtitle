@@ -17,7 +17,8 @@ public sealed record ReadinessChecklistItem(
     string StatusText,
     bool IsCompleted,
     PrimaryCtaAction FixAction,
-    string FixButtonLabel);
+    string FixButtonLabel,
+    bool IsRequired = true);
 
 public sealed record PrimaryCtaViewState(
     PrimaryCtaAction Action,
@@ -31,11 +32,17 @@ public sealed record OnboardingReadinessState(
     int CompletedCount,
     int TotalCount,
     bool IsReadyToStart,
-    PrimaryCtaViewState PrimaryCta);
+    PrimaryCtaViewState PrimaryCta)
+{
+    public int RequiredCompletedCount => ChecklistItems.Count(static i => i.IsRequired && i.IsCompleted);
+
+    public int RequiredTotalCount => ChecklistItems.Count(static i => i.IsRequired);
+}
 
 /// <summary>
 /// Progressive readiness checklist and state-driven contextual CTA evaluator grounded in
-/// Amershi et al. (CHI '19 G1/G11), Google PAIR staged onboarding, and NN/g anti-disabled-button guidance.
+/// Amershi et al. (CHI '19 G1/G11), Google PAIR staged onboarding, NN/g anti-disabled-button guidance,
+/// and Corey Haines Onboarding CRO (Permission Priming, Zero-Risk reassurance, Message Match, Endowed Progress).
 /// </summary>
 public static class OnboardingReadinessPresenter
 {
@@ -48,49 +55,67 @@ public static class OnboardingReadinessPresenter
         bool hasMtModel,
         bool isPipelineRunning,
         AudioSourceMode audioSource,
-        bool isDownloadingRecommended)
+        bool isDownloadingRecommended,
+        string? activeProfileName = null,
+        string? recommendedBundleLabel = null)
     {
         var modelsReady = hasVadModel && hasSttModel && hasMtModel;
         var installedParts = (hasVadModel ? 1 : 0) + (hasSttModel ? 1 : 0) + (hasMtModel ? 1 : 0);
         var modeLabel = audioSource == AudioSourceMode.Microphone ? "마이크 통역" : "내부 동영상";
+        var audioRequiredNow = audioSource == AudioSourceMode.Microphone;
 
         ReadinessChecklistItem[] items =
         [
             new(
                 Id: "overlay",
-                Title: "다른 앱 위에 자막 표시 권한",
-                StatusText: hasOverlayPermission ? "허용 완료" : "동영상 위에 자막을 띄우려면 필요해요",
+                Title: "영상 위에 자막 띄우기",
+                StatusText: hasOverlayPermission
+                    ? "허용 완료"
+                    : "필수 · 자막 창만 띄우며 화면을 저장·전송하지 않아요",
                 IsCompleted: hasOverlayPermission,
                 FixAction: PrimaryCtaAction.GrantOverlayPermission,
-                FixButtonLabel: "허용"),
+                FixButtonLabel: "허용",
+                IsRequired: true),
             new(
                 Id: "audio",
-                Title: "오디오 캡처 권한",
-                StatusText: hasAudioPermission ? "허용 완료" : "음성 인식 및 마이크 통역에 필요해요",
+                Title: "소리 듣기 권한",
+                StatusText: hasAudioPermission
+                    ? "허용 완료"
+                    : audioRequiredNow
+                        ? "필수 · 마이크 통역에 필요해요 (녹음 저장 안 함)"
+                        : "선택 · 보안 영상 자동 전환 및 마이크 통역용 (녹음 안 함)",
                 IsCompleted: hasAudioPermission,
                 FixAction: PrimaryCtaAction.GrantRuntimePermissions,
-                FixButtonLabel: "허용"),
+                FixButtonLabel: "허용",
+                IsRequired: audioRequiredNow),
             new(
                 Id: "notifications",
-                Title: "상태바 제어 알림 권한",
-                StatusText: hasNotificationPermission ? "허용 완료" : "실행 중 빠른 위치 이동·버블 축소에 필요해요",
+                Title: "상단바 빠른 제어 알림",
+                StatusText: hasNotificationPermission
+                    ? "허용 완료"
+                    : "선택 · 영상 시청 중 바로 자막을 숨기거나 끌 수 있어요",
                 IsCompleted: hasNotificationPermission,
                 FixAction: PrimaryCtaAction.GrantRuntimePermissions,
-                FixButtonLabel: "허용"),
+                FixButtonLabel: "허용",
+                IsRequired: false),
             new(
                 Id: "models",
-                Title: "온디바이스 AI 모델 3종 (VAD · STT · 번역)",
+                Title: "오프라인 자막 AI 팩",
                 StatusText: modelsReady
-                    ? "3/3 준비 완료 (외부 서버 전송 없음)"
-                    : $"{installedParts}/3 설치됨 — 추천 조합을 원터치로 받을 수 있어요",
+                    ? "3/3 준비 완료 · 인터넷 없이 평생 사용"
+                    : $"{installedParts}/3 준비됨 · 최초 1회만 받으면 오프라인으로 동작해요",
                 IsCompleted: modelsReady,
                 FixAction: PrimaryCtaAction.InstallRecommendedBundle,
-                FixButtonLabel: "추천 설치")
+                FixButtonLabel: "원터치 설치",
+                IsRequired: true)
         ];
 
         var completedCount = items.Count(static i => i.IsCompleted);
-        var audioRequiredNow = audioSource == AudioSourceMode.Microphone;
         var isReadyToStart = hasOverlayPermission && modelsReady && (!audioRequiredNow || hasAudioPermission);
+        var requiredTotal = audioRequiredNow ? 3 : 2;
+        var bundleName = string.IsNullOrWhiteSpace(recommendedBundleLabel)
+            ? "추천 자막 AI 팩"
+            : recommendedBundleLabel.Trim();
 
         PrimaryCtaViewState cta;
         if (isPipelineRunning)
@@ -98,7 +123,7 @@ public static class OnboardingReadinessPresenter
             cta = new PrimaryCtaViewState(
                 Action: PrimaryCtaAction.StopSubtitles,
                 Label: "실시간 자막 중지",
-                SupportingHint: $"[{modeLabel}] 100% 온디바이스 실시간 자막 실행 중",
+                SupportingHint: $"[{modeLabel}] 100% 기기 내 처리 중 · 외부 서버 전송 0%",
                 IsDestructive: true,
                 IsBusy: false);
         }
@@ -106,8 +131,8 @@ public static class OnboardingReadinessPresenter
         {
             cta = new PrimaryCtaViewState(
                 Action: PrimaryCtaAction.GrantOverlayPermission,
-                Label: "1단계: 오버레이 권한 허용하기",
-                SupportingHint: "영상 플레이어 위에 자막을 띄우려면 권한이 먼저 필요해요.",
+                Label: $"1/{requiredTotal} · 영상 위에 자막 띄우기 허용",
+                SupportingHint: "설정에서 스위치 한 번만 켜면 돼요. 화면은 기록·전송하지 않아요.",
                 IsDestructive: false,
                 IsBusy: false);
         }
@@ -115,19 +140,25 @@ public static class OnboardingReadinessPresenter
         {
             cta = new PrimaryCtaViewState(
                 Action: PrimaryCtaAction.GrantRuntimePermissions,
-                Label: "마이크 통역 권한 허용하기",
-                SupportingHint: "현재 '마이크 통역' 모드입니다. 오디오 권한을 허용해 주세요.",
+                Label: $"2/{requiredTotal} · 마이크 소리 듣기 권한 허용",
+                SupportingHint: "현재 '마이크 통역' 모드예요. 녹음 파일은 저장·전송하지 않아요.",
                 IsDestructive: false,
                 IsBusy: false);
         }
         else if (!modelsReady)
         {
+            var stepNum = requiredTotal;
+            var profileContext = string.IsNullOrWhiteSpace(activeProfileName)
+                ? string.Empty
+                : $"[{activeProfileName.Trim()}] ";
             cta = new PrimaryCtaViewState(
                 Action: PrimaryCtaAction.InstallRecommendedBundle,
-                Label: isDownloadingRecommended ? "추천 모델 설치 진행 중..." : "추천 3종 모델 원터치 설치하기",
+                Label: isDownloadingRecommended
+                    ? "자막 AI 팩 다운로드 중..."
+                    : $"{stepNum}/{requiredTotal} · {bundleName} 한 번에 받기",
                 SupportingHint: isDownloadingRecommended
-                    ? "백그라운드에서 다운로드·SHA-256 검증을 진행하고 있어요."
-                    : "릴스·BGM에 강한 Whisper Turbo + HY-MT 1.5 조합을 바로 준비해요.",
+                    ? "안전한 파일인지 확인하며 받고 있어요. 다른 앱을 써도 계속 진행돼요."
+                    : $"{profileContext}최초 1회 다운로드(Wi-Fi 권장) · 완료되면 비행기 모드에서도 바로 동작해요.",
                 IsDestructive: false,
                 IsBusy: isDownloadingRecommended);
         }
@@ -135,8 +166,8 @@ public static class OnboardingReadinessPresenter
         {
             cta = new PrimaryCtaViewState(
                 Action: PrimaryCtaAction.StartSubtitles,
-                Label: $"실시간 자막 시작 ({modeLabel})",
-                SupportingHint: "모든 준비 완료 · 클라우드 전송 없이 기기 내에서 바로 시작합니다.",
+                Label: $"지금 자막 켜기 ({modeLabel})",
+                SupportingHint: "준비 끝! 보고 있는 영상 위에 실시간 한국어 자막이 바로 떠요 (전송 0%).",
                 IsDestructive: false,
                 IsBusy: false);
         }

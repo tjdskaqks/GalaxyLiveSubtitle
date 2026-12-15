@@ -249,6 +249,50 @@ public sealed class UxErgonomicsAndOnboardingTests
             isDownloadingRecommended: false);
         Assert.Equal(PrimaryCtaAction.StopSubtitles, running.PrimaryCta.Action);
         Assert.True(running.PrimaryCta.IsDestructive);
+
+        // 6. Required vs Optional progress separation prevents "2/4 completed" vs "Ready to start" contradiction
+        var internalRequiredOnly = OnboardingReadinessPresenter.Evaluate(
+            hasOverlayPermission: true,
+            hasAudioPermission: false,
+            hasNotificationPermission: false,
+            hasVadModel: true,
+            hasSttModel: true,
+            hasMtModel: true,
+            isPipelineRunning: false,
+            audioSource: AudioSourceMode.InternalMedia,
+            isDownloadingRecommended: false);
+        Assert.True(internalRequiredOnly.IsReadyToStart);
+        Assert.Equal(2, internalRequiredOnly.RequiredTotalCount);
+        Assert.Equal(2, internalRequiredOnly.RequiredCompletedCount);
+
+        var micRequired = OnboardingReadinessPresenter.Evaluate(
+            hasOverlayPermission: true,
+            hasAudioPermission: false,
+            hasNotificationPermission: false,
+            hasVadModel: false,
+            hasSttModel: false,
+            hasMtModel: false,
+            isPipelineRunning: false,
+            audioSource: AudioSourceMode.Microphone,
+            isDownloadingRecommended: false);
+        Assert.Equal(3, micRequired.RequiredTotalCount);
+        Assert.Equal(1, micRequired.RequiredCompletedCount);
+
+        // 7. Message-matched CTA reflects active viewing profile's recommended bundle
+        var profileMatched = OnboardingReadinessPresenter.Evaluate(
+            hasOverlayPermission: true,
+            hasAudioPermission: true,
+            hasNotificationPermission: true,
+            hasVadModel: false,
+            hasSttModel: false,
+            hasMtModel: false,
+            isPipelineRunning: false,
+            audioSource: AudioSourceMode.Microphone,
+            isDownloadingRecommended: false,
+            activeProfileName: "비밀모드 · 일본어",
+            recommendedBundleLabel: "일본어 최상 팩");
+        Assert.Contains("일본어 최상 팩", profileMatched.PrimaryCta.Label);
+        Assert.Contains("비밀모드 · 일본어", profileMatched.PrimaryCta.SupportingHint);
     }
 
     [Fact]

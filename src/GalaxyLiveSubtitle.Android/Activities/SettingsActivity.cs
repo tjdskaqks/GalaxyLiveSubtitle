@@ -90,7 +90,15 @@ public sealed class SettingsActivity : Activity
     private ScrollView _contentScrollView = null!;
     private readonly LinearLayout[] _tabPanels = new LinearLayout[4];
     private readonly TextView[] _tabButtons = new TextView[4];
-    private readonly View[] _tabIndicators = new View[4];
+    private readonly FrameLayout[] _tabPills = new FrameLayout[4];
+    private readonly ImageView[] _tabIcons = new ImageView[4];
+    private static readonly int[] TabIconResources =
+    [
+        Resource.Drawable.ic_lucide_home,
+        Resource.Drawable.ic_lucide_captions,
+        Resource.Drawable.ic_lucide_cpu,
+        Resource.Drawable.ic_lucide_sliders_horizontal
+    ];
     private TextView _ctaSupportingHint = null!;
     private Button _primaryCtaButton = null!;
 
@@ -611,7 +619,7 @@ public sealed class SettingsActivity : Activity
         var detailCard = AndroidUiFactory.CreateSectionCard(this);
         detailCard.AddView(AndroidUiFactory.CreateSectionHeader(this, "글자 크기 · 불투명도 · 인터랙션"));
 
-        _fontSizeLabel = AndroidUiFactory.CreateTextView(this, "글자 크기: 20 sp", 13.5f, AndroidUiFactory.TextSecondary);
+        _fontSizeLabel = AndroidUiFactory.CreateTextView(this, "글자 크기: 20 sp", 13.5f, AndroidUiFactory.TextSecondary, tabularNums: true);
         _fontSizeLabel.SetPadding(0, AndroidUiFactory.DpToPx(this, 8), 0, 0);
         detailCard.AddView(_fontSizeLabel);
 
@@ -620,6 +628,7 @@ public sealed class SettingsActivity : Activity
             Max = (int)(OverlayStyleSettings.MaxFontSizeSp - OverlayStyleSettings.MinFontSizeSp)
         };
         _fontSizeSeekBar.SetMinimumHeight(AndroidUiFactory.DpToPx(this, 48));
+        AndroidUiFactory.StyleSeekBar(this, _fontSizeSeekBar);
         _fontSizeSeekBar.ProgressChanged += (_, e) =>
         {
             if (_suppressUiEvents || !e.FromUser)
@@ -633,12 +642,13 @@ public sealed class SettingsActivity : Activity
         };
         detailCard.AddView(_fontSizeSeekBar);
 
-        _alphaLabel = AndroidUiFactory.CreateTextView(this, "배경 불투명도: 72%", 13.5f, AndroidUiFactory.TextSecondary);
+        _alphaLabel = AndroidUiFactory.CreateTextView(this, "배경 불투명도: 72%", 13.5f, AndroidUiFactory.TextSecondary, tabularNums: true);
         _alphaLabel.SetPadding(0, AndroidUiFactory.DpToPx(this, 8), 0, 0);
         detailCard.AddView(_alphaLabel);
 
         _alphaSeekBar = new SeekBar(this) { Max = OverlayStyleSettings.MaxBackgroundAlphaPercent };
         _alphaSeekBar.SetMinimumHeight(AndroidUiFactory.DpToPx(this, 48));
+        AndroidUiFactory.StyleSeekBar(this, _alphaSeekBar);
         _alphaSeekBar.ProgressChanged += (_, e) =>
         {
             if (_suppressUiEvents || !e.FromUser)
@@ -686,11 +696,11 @@ public sealed class SettingsActivity : Activity
         var storageCard = AndroidUiFactory.CreateSectionCard(this, topMarginDp: 0);
         var headerCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
         headerCol.AddView(AndroidUiFactory.CreateSectionHeader(this, "온디바이스 AI 모델 관리"));
-        _storageStatusText = AndroidUiFactory.CreateTextView(this, "저장 공간 계산 중...", 12.5f, AndroidUiFactory.TextMuted);
+        _storageStatusText = AndroidUiFactory.CreateTextView(this, "저장 공간 계산 중...", 12.5f, AndroidUiFactory.TextMuted, tabularNums: true);
         _storageStatusText.SetPadding(0, AndroidUiFactory.DpToPx(this, 4), 0, 0);
         headerCol.AddView(_storageStatusText);
 
-        _refreshCatalogButton = AndroidUiFactory.CreateActionButton(this, "새로고침", Color.Rgb(51, 65, 85), compact: true);
+        _refreshCatalogButton = AndroidUiFactory.CreateActionButton(this, "새로고침", AndroidUiFactory.NeutralBg, compact: true);
         _refreshCatalogButton.Click += (_, _) => _ = RefreshCatalogFromRemoteAsync();
         storageCard.AddView(AndroidUiFactory.CreateHeaderRow(this, headerCol, _refreshCatalogButton));
 
@@ -699,6 +709,7 @@ public sealed class SettingsActivity : Activity
             Max = 100,
             Progress = 0
         };
+        AndroidUiFactory.StyleProgressBar(this, _storageUsageBar);
         storageCard.AddView(_storageUsageBar, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent,
             ViewGroup.LayoutParams.WrapContent)
@@ -807,17 +818,13 @@ public sealed class SettingsActivity : Activity
             Hint = "예:\nOpenAI=오픈AI\nKubernetes=쿠버네티스",
             InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine,
             Gravity = GravityFlags.Top | GravityFlags.Start,
-            Background = AndroidUiFactory.CreateRoundedBackground(
-                AndroidUiFactory.SubSurface,
-                AndroidUiFactory.DpToPx(this, 12),
-                AndroidUiFactory.CardStroke,
-                AndroidUiFactory.DpToPx(this, 1))
+            Background = AndroidUiFactory.CreateFocusedInputBackground(this)
         };
         _glossaryEditText.SetMinLines(3);
         _glossaryEditText.SetMaxLines(6);
         _glossaryEditText.SetTextSize(ComplexUnitType.Sp, 13.5f);
         _glossaryEditText.SetTextColor(Color.White);
-        _glossaryEditText.SetHintTextColor(Color.Rgb(100, 116, 139));
+        _glossaryEditText.SetHintTextColor(AndroidUiFactory.TextMuted);
         var editPad = AndroidUiFactory.DpToPx(this, 12);
         _glossaryEditText.SetPadding(editPad, editPad, editPad, editPad);
         glossaryCard.AddView(_glossaryEditText, new LinearLayout.LayoutParams(
@@ -827,7 +834,7 @@ public sealed class SettingsActivity : Activity
             TopMargin = AndroidUiFactory.DpToPx(this, 8)
         });
 
-        var saveGlossaryBtn = AndroidUiFactory.CreateActionButton(this, "용어집 저장 및 즉시 적용", Color.Rgb(5, 150, 105));
+        var saveGlossaryBtn = AndroidUiFactory.CreateActionButton(this, "용어집 저장 및 즉시 적용", AndroidUiFactory.SuccessSolid);
         saveGlossaryBtn.Click += (_, _) =>
         {
             AndroidUiFactory.PerformSemanticHaptic(saveGlossaryBtn, SemanticHapticType.Confirm);
@@ -1028,23 +1035,24 @@ public sealed class SettingsActivity : Activity
         dock.SetBackgroundColor(AndroidUiFactory.DockSurface);
 
         var divider = new View(this);
-        divider.SetBackgroundColor(AndroidUiFactory.CardStroke);
-        dock.AddView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, AndroidUiFactory.DpToPx(this, 1)));
+        divider.SetBackgroundColor(AndroidUiFactory.BorderHairline);
+        dock.AddView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Math.Max(1, AndroidUiFactory.DpToPx(this, 1))));
 
         var inner = new LinearLayout(this) { Orientation = Orientation.Vertical };
         var padH = AndroidUiFactory.DpToPx(this, 16);
-        var padV = AndroidUiFactory.DpToPx(this, 10);
-        inner.SetPadding(padH, padV, padH, padV);
+        var padV = AndroidUiFactory.DpToPx(this, 8);
+        inner.SetPadding(padH, padV, padH, AndroidUiFactory.DpToPx(this, 6));
 
         _ctaSupportingHint = AndroidUiFactory.CreateTextView(
             this,
             "준비 상태를 확인하는 중...",
             12f,
-            AndroidUiFactory.TextMuted);
+            AndroidUiFactory.TextSecondary,
+            lineSpacingMultiplier: 1.3f);
         _ctaSupportingHint.SetPadding(0, 0, 0, AndroidUiFactory.DpToPx(this, 6));
         inner.AddView(_ctaSupportingHint);
 
-        _primaryCtaButton = AndroidUiFactory.CreateActionButton(this, "실시간 자막 시작", AndroidUiFactory.AccentBlue);
+        _primaryCtaButton = AndroidUiFactory.CreateActionButton(this, "지금 자막 켜기", AndroidUiFactory.AccentBlue);
         _primaryCtaButton.SetMinimumHeight(AndroidUiFactory.DpToPx(this, 52));
         _primaryCtaButton.SetTextSize(ComplexUnitType.Sp, 15f);
         _primaryCtaButton.Click += (_, _) => OnPrimaryCtaClicked();
@@ -1059,14 +1067,10 @@ public sealed class SettingsActivity : Activity
     private LinearLayout BuildBottomNavigationBar()
     {
         var navWrapper = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        navWrapper.SetBackgroundColor(Color.Rgb(8, 11, 18));
-
-        var divider = new View(this);
-        divider.SetBackgroundColor(Color.Rgb(28, 36, 50));
-        navWrapper.AddView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, AndroidUiFactory.DpToPx(this, 1)));
+        navWrapper.SetBackgroundColor(AndroidUiFactory.ChromeBar);
 
         var bar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        bar.SetPadding(AndroidUiFactory.DpToPx(this, 8), AndroidUiFactory.DpToPx(this, 4), AndroidUiFactory.DpToPx(this, 8), AndroidUiFactory.DpToPx(this, 8));
+        bar.SetPadding(AndroidUiFactory.DpToPx(this, 8), AndroidUiFactory.DpToPx(this, 4), AndroidUiFactory.DpToPx(this, 8), AndroidUiFactory.DpToPx(this, 4));
 
         for (var i = 0; i < TabLabels.Length; i++)
         {
@@ -1074,28 +1078,41 @@ public sealed class SettingsActivity : Activity
             var itemCol = new LinearLayout(this)
             {
                 Orientation = Orientation.Vertical,
-                Clickable = true
+                Clickable = true,
+                Background = AndroidUiFactory.CreateRippleRoundedBackground(Color.Transparent, AndroidUiFactory.DpToPx(this, 16))
             };
             itemCol.SetGravity(GravityFlags.Center);
-            itemCol.SetMinimumHeight(AndroidUiFactory.DpToPx(this, 56));
+            itemCol.SetMinimumHeight(AndroidUiFactory.DpToPx(this, 54));
+            AndroidUiFactory.AttachPressScaleFeedback(itemCol, 0.96f);
 
-            var indicator = new View(this)
+            var pill = new FrameLayout(this)
             {
-                Background = AndroidUiFactory.CreateRoundedBackground(AndroidUiFactory.AccentCyan, AndroidUiFactory.DpToPx(this, 999))
+                Background = AndroidUiFactory.CreateRoundedBackground(Color.Transparent, AndroidUiFactory.DpToPx(this, 999))
             };
-            var indicatorLp = new LinearLayout.LayoutParams(AndroidUiFactory.DpToPx(this, 28), AndroidUiFactory.DpToPx(this, 3))
+            var iconView = new ImageView(this);
+            iconView.SetImageResource(TabIconResources[i]);
+            iconView.SetScaleType(ImageView.ScaleType.CenterInside);
+            var iconSize = AndroidUiFactory.DpToPx(this, 20);
+            var iconLp = new FrameLayout.LayoutParams(iconSize, iconSize)
             {
-                BottomMargin = AndroidUiFactory.DpToPx(this, 6)
+                Gravity = GravityFlags.Center
             };
-            itemCol.AddView(indicator, indicatorLp);
+            pill.AddView(iconView, iconLp);
 
-            var label = AndroidUiFactory.CreateTextView(this, TabLabels[i], 13f, AndroidUiFactory.TextMuted, bold: true);
+            var pillLp = new LinearLayout.LayoutParams(AndroidUiFactory.DpToPx(this, 56), AndroidUiFactory.DpToPx(this, 30))
+            {
+                BottomMargin = AndroidUiFactory.DpToPx(this, 3)
+            };
+            itemCol.AddView(pill, pillLp);
+
+            var label = AndroidUiFactory.CreateTextView(this, TabLabels[i], 11.5f, AndroidUiFactory.TextMuted, bold: true);
             label.Gravity = GravityFlags.Center;
             itemCol.AddView(label);
 
             itemCol.Click += (_, _) => SelectTab(capturedTab, withHaptic: true);
 
-            _tabIndicators[i] = indicator;
+            _tabPills[i] = pill;
+            _tabIcons[i] = iconView;
             _tabButtons[i] = label;
 
             bar.AddView(itemCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
@@ -1107,13 +1124,39 @@ public sealed class SettingsActivity : Activity
 
     private void SelectTab(int tabIndex, bool withHaptic)
     {
+        var previousTab = _activeTabIndex;
         _activeTabIndex = Math.Clamp(tabIndex, 0, _tabPanels.Length - 1);
+        var reducedMotion = AndroidUiFactory.IsReducedMotionEnabled(this);
+
         for (var i = 0; i < _tabPanels.Length; i++)
         {
             var selected = i == _activeTabIndex;
+            _tabPanels[i].Animate()?.Cancel();
             _tabPanels[i].Visibility = selected ? ViewStates.Visible : ViewStates.Gone;
-            _tabIndicators[i].Visibility = selected ? ViewStates.Visible : ViewStates.Invisible;
-            _tabButtons[i].SetTextColor(selected ? AndroidUiFactory.AccentCyan : AndroidUiFactory.TextMuted);
+
+            _tabPills[i].Background = AndroidUiFactory.CreateRoundedBackground(
+                selected ? AndroidUiFactory.AccentSelectedBg : Color.Transparent,
+                AndroidUiFactory.DpToPx(this, 999));
+            _tabIcons[i].SetColorFilter(selected ? AndroidUiFactory.AccentCyan : AndroidUiFactory.TextMuted, PorterDuff.Mode.SrcIn);
+            _tabButtons[i].SetTextColor(selected ? AndroidUiFactory.TextPrimary : AndroidUiFactory.TextMuted);
+        }
+
+        if (withHaptic && previousTab != _activeTabIndex && !reducedMotion)
+        {
+            var activePanel = _tabPanels[_activeTabIndex];
+            activePanel.Alpha = 0f;
+            activePanel.TranslationY = AndroidUiFactory.DpToPx(this, 6);
+            activePanel.Animate()?
+                .Alpha(1f)?
+                .TranslationY(0f)?
+                .SetDuration(AndroidUiFactory.DurationTabMs)?
+                .SetInterpolator(AndroidUiFactory.CreateEaseOutInterpolator())?
+                .Start();
+        }
+        else
+        {
+            _tabPanels[_activeTabIndex].Alpha = 1f;
+            _tabPanels[_activeTabIndex].TranslationY = 0f;
         }
 
         if (withHaptic)
@@ -1131,12 +1174,12 @@ public sealed class SettingsActivity : Activity
             Orientation = Orientation.Vertical,
             Visibility = ViewStates.Gone,
             Background = AndroidUiFactory.CreateRoundedBackground(
-                Color.Rgb(120, 53, 15),
-                AndroidUiFactory.DpToPx(this, 18),
-                Color.Rgb(251, 191, 36),
-                AndroidUiFactory.DpToPx(this, 1))
+                AndroidUiFactory.WarnBg,
+                AndroidUiFactory.DpToPx(this, 20),
+                AndroidUiFactory.WarnBorder,
+                Math.Max(1, AndroidUiFactory.DpToPx(this, 1)))
         };
-        var pad = AndroidUiFactory.DpToPx(this, 14);
+        var pad = AndroidUiFactory.DpToPx(this, 16);
         banner.SetPadding(pad, pad, pad, pad);
         banner.LayoutParameters = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent,
@@ -1145,13 +1188,16 @@ public sealed class SettingsActivity : Activity
             TopMargin = AndroidUiFactory.DpToPx(this, 12)
         };
 
-        banner.AddView(AndroidUiFactory.CreateTextView(
+        var warnText = AndroidUiFactory.CreateTextView(
             this,
-            "비밀모드·삼성 동영상 앱·DRM 보호 콘텐츠의 내부 오디오 차단이 감지되었습니다. 스피커 재생 중 '마이크 통역' 모드로 전환하면 바로 자막을 볼 수 있습니다.",
+            "비밀모드·보안 영상의 내부 소리 차단이 감지됐어요. 스피커로 재생하면서 '마이크 통역'으로 바꾸면 바로 자막이 이어집니다.",
             12.5f,
-            Color.Rgb(254, 243, 199)));
+            AndroidUiFactory.WarnFg,
+            lineSpacingMultiplier: 1.38f);
+        AndroidUiFactory.ApplyLeadingIcon(this, warnText, Resource.Drawable.ic_lucide_alert_circle, 16, AndroidUiFactory.WarnBorder, paddingDp: 8);
+        banner.AddView(warnText);
 
-        var switchMicBtn = AndroidUiFactory.CreateActionButton(this, "마이크 통역 모드로 전환", Color.Rgb(217, 119, 6));
+        var switchMicBtn = AndroidUiFactory.CreateActionButton(this, "마이크 통역 모드로 전환", AndroidUiFactory.WarnSolid);
         switchMicBtn.Click += (_, _) =>
         {
             AndroidUiFactory.PerformSemanticHaptic(switchMicBtn, SemanticHapticType.Confirm);
@@ -1300,6 +1346,14 @@ public sealed class SettingsActivity : Activity
         var hasStt = _installedModels.Any(static m => m.Category.SupportsStt());
         var hasMt = _installedModels.Any(static m => m.Category.SupportsTranslation());
 
+        var activeProfileId = ViewingProfileCatalog.MatchActiveProfileId(_host.RuntimePreferences, _host.StyleSettings);
+        var activeProfile = ViewingProfileCatalog.GetById(activeProfileId);
+        var recommendedBundleLabel = activeProfile is not null && _manifest is not null
+            ? ModelPresetCatalog.BuildPresets(_manifest.Models, _installedModels, _host.ActiveSelection)
+                .FirstOrDefault(p => string.Equals(p.Id, activeProfile.RecommendedModelPresetId, StringComparison.OrdinalIgnoreCase))
+                ?.BadgeText + " 팩"
+            : null;
+
         var readiness = OnboardingReadinessPresenter.Evaluate(
             hasOverlayPermission: hasOverlay,
             hasAudioPermission: hasAudio,
@@ -1309,7 +1363,9 @@ public sealed class SettingsActivity : Activity
             hasMtModel: hasMt,
             isPipelineRunning: _host.IsRunning,
             audioSource: _host.RuntimePreferences.AudioSource,
-            isDownloadingRecommended: _isBatchPresetInstalling || _activeDownloads.HasActiveDownloads);
+            isDownloadingRecommended: _isBatchPresetInstalling || _activeDownloads.HasActiveDownloads,
+            activeProfileName: activeProfile?.Title,
+            recommendedBundleLabel: recommendedBundleLabel);
 
         // Hero status pill
         var isRunning = _host.IsRunning;
@@ -1318,8 +1374,8 @@ public sealed class SettingsActivity : Activity
         AndroidUiFactory.SetPillColor(
             this,
             _runtimeStatusBadge,
-            isRunning ? AndroidUiFactory.SuccessBg : Color.Rgb(51, 65, 85),
-            isRunning ? AndroidUiFactory.SuccessFg : Color.Rgb(226, 232, 240));
+            isRunning ? AndroidUiFactory.SuccessBg : AndroidUiFactory.NeutralBg,
+            isRunning ? AndroidUiFactory.SuccessFg : AndroidUiFactory.NeutralFg);
 
         // Sticky Bottom Primary CTA Dock (Never a dead disabled button — NN/g)
         _currentPrimaryCtaAction = readiness.PrimaryCta.Action;
@@ -1329,9 +1385,9 @@ public sealed class SettingsActivity : Activity
         var ctaColor = readiness.PrimaryCta.IsDestructive
             ? AndroidUiFactory.DangerRed
             : readiness.PrimaryCta.IsBusy
-                ? Color.Rgb(180, 83, 9)
+                ? AndroidUiFactory.WarnSolid
                 : readiness.IsReadyToStart
-                    ? Color.Rgb(5, 150, 105)
+                    ? AndroidUiFactory.SuccessSolid
                     : AndroidUiFactory.AccentBlue;
         AndroidUiFactory.SetButtonColor(this, _primaryCtaButton, ctaColor);
 
@@ -1342,27 +1398,32 @@ public sealed class SettingsActivity : Activity
     {
         _readinessChecklistContainer.RemoveAllViews();
 
-        if (readiness.CompletedCount == readiness.TotalCount)
+        if (readiness.IsReadyToStart && readiness.CompletedCount == readiness.TotalCount)
         {
             var readyRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             readyRow.SetGravity(GravityFlags.CenterVertical);
             readyRow.AddView(AndroidUiFactory.CreatePillBadge(this, "✓ 준비 완료", AndroidUiFactory.SuccessBg, AndroidUiFactory.SuccessFg));
             var msg = AndroidUiFactory.CreateTextView(
                 this,
-                "권한 및 온디바이스 AI 모델 3종이 모두 준비되었습니다.",
+                "필수 권한과 오프라인 자막 AI 팩이 모두 준비됐어요.",
                 13f,
-                AndroidUiFactory.TextSecondary);
+                AndroidUiFactory.TextSecondary,
+                lineSpacingMultiplier: 1.35f);
             msg.SetPadding(AndroidUiFactory.DpToPx(this, 10), 0, 0, 0);
             readyRow.AddView(msg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
             _readinessChecklistContainer.AddView(readyRow);
             return;
         }
 
+        var progressLabel = readiness.IsReadyToStart
+            ? $"필수 {readiness.RequiredCompletedCount}/{readiness.RequiredTotalCount} 완료 · 바로 시작 가능"
+            : $"필수 {readiness.RequiredCompletedCount} / {readiness.RequiredTotalCount} 완료";
         var progressBadge = AndroidUiFactory.CreatePillBadge(
             this,
-            $"{readiness.CompletedCount} / {readiness.TotalCount} 완료",
-            Color.Rgb(30, 58, 138),
-            Color.Rgb(191, 219, 254));
+            progressLabel,
+            readiness.IsReadyToStart ? AndroidUiFactory.SuccessBg : AndroidUiFactory.InfoBg,
+            readiness.IsReadyToStart ? AndroidUiFactory.SuccessFg : AndroidUiFactory.InfoFg);
+        progressBadge.FontFeatureSettings = "tnum";
         _readinessChecklistContainer.AddView(AndroidUiFactory.CreateHeaderRow(
             this,
             AndroidUiFactory.CreateSectionHeader(this, "시작 전 준비 체크리스트"),
@@ -1375,7 +1436,9 @@ public sealed class SettingsActivity : Activity
                 Orientation = Orientation.Horizontal,
                 Background = AndroidUiFactory.CreateRoundedBackground(
                     AndroidUiFactory.SubSurface,
-                    AndroidUiFactory.DpToPx(this, 14))
+                    AndroidUiFactory.DpToPx(this, 12),
+                    AndroidUiFactory.BorderHairline,
+                    Math.Max(1, AndroidUiFactory.DpToPx(this, 1)))
             };
             row.SetGravity(GravityFlags.CenterVertical);
             var pad = AndroidUiFactory.DpToPx(this, 12);
@@ -1387,24 +1450,36 @@ public sealed class SettingsActivity : Activity
                 TopMargin = AndroidUiFactory.DpToPx(this, 8)
             };
 
-            var iconText = AndroidUiFactory.CreateTextView(
-                this,
-                item.IsCompleted ? "✓" : "●",
-                16f,
-                item.IsCompleted ? AndroidUiFactory.SuccessFg : Color.Rgb(251, 191, 36),
-                bold: true);
-            iconText.SetPadding(0, 0, AndroidUiFactory.DpToPx(this, 10), 0);
-            row.AddView(iconText);
+            var iconView = new ImageView(this);
+            iconView.SetImageResource(item.IsCompleted
+                ? Resource.Drawable.ic_lucide_check_circle
+                : Resource.Drawable.ic_lucide_alert_circle);
+            iconView.SetColorFilter(
+                item.IsCompleted
+                    ? AndroidUiFactory.SuccessFg
+                    : item.IsRequired
+                        ? AndroidUiFactory.WarnBorder
+                        : AndroidUiFactory.TextMuted,
+                PorterDuff.Mode.SrcIn);
+            var iconSize = AndroidUiFactory.DpToPx(this, 20);
+            row.AddView(iconView, new LinearLayout.LayoutParams(iconSize, iconSize)
+            {
+                RightMargin = AndroidUiFactory.DpToPx(this, 10)
+            });
 
             var textCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
-            textCol.AddView(AndroidUiFactory.CreateTextView(this, item.Title, 13.5f, Color.White, bold: true));
-            textCol.AddView(AndroidUiFactory.CreateTextView(this, item.StatusText, 12f, AndroidUiFactory.TextMuted));
+            textCol.AddView(AndroidUiFactory.CreateTextView(this, item.Title, 13.5f, AndroidUiFactory.TextPrimary, bold: true));
+            textCol.AddView(AndroidUiFactory.CreateTextView(this, item.StatusText, 12f, AndroidUiFactory.TextMuted, lineSpacingMultiplier: 1.35f));
             row.AddView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
             if (!item.IsCompleted)
             {
                 var fixAction = item.FixAction;
-                var fixBtn = AndroidUiFactory.CreateActionButton(this, item.FixButtonLabel, AndroidUiFactory.AccentBlue, compact: true);
+                var fixBtn = AndroidUiFactory.CreateActionButton(
+                    this,
+                    item.FixButtonLabel,
+                    item.IsRequired ? AndroidUiFactory.AccentBlue : AndroidUiFactory.NeutralBg,
+                    compact: true);
                 fixBtn.Click += (_, _) => ExecuteReadinessAction(fixAction);
                 row.AddView(fixBtn, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WrapContent,
@@ -1532,6 +1607,7 @@ public sealed class SettingsActivity : Activity
             Progress = 0,
             Visibility = ViewStates.Gone
         };
+        AndroidUiFactory.StyleProgressBar(this, _knoxTransferProgressBar);
         _knoxTransferStatusLabel = AndroidUiFactory.CreateTextView(
             this,
             string.Empty,
